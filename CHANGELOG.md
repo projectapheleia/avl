@@ -20,6 +20,7 @@
  - Memory(): importing a `vhex` file dropped the first two digits of any line whose data began with the hex digits `0b`, as the `0b` radix prefix was stripped whatever the format. Only the prefix belonging to the format is removed now - `0x` for `vhex`, `0b` for `vbin` - in either case, and tabs between digits are ignored as spaces already were.
 
 ### Changed
+ - README and documentation: added [avl-ethernet](https://github.com/projectapheleia/avl-ethernet) (Ethernet UVC) to the Additional Libraries / UVCs lists.
  - README and documentation: added an Industry Support section to the README and the documentation front page, carrying the Cadence logo and Cadence's statement of support for AVL with its verification tools.
 
 ## [v1.2.0] - 2026-09-19

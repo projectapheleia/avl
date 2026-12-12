@@ -227,6 +227,7 @@ ruff check . --fix
 |[avl-axi](https://github.com/projectapheleia/avl-axi)| AMBA AXI5 UVC |
 |[avl-jtag](https://github.com/projectapheleia/avl-jtag)| JTAG UVC |
 |[avl-spi](https://github.com/projectapheleia/avl-spi)| SPI UVC |
+|[avl-ethernet](https://github.com/projectapheleia/avl-ethernet)| Ethernet UVC |
 |[avl-riscv-coverage](https://github.com/projectapheleia/avl-riscv-coverage) | RISCV Coverage collection from trace framework |
 |[avl-tutorials](https://github.com/projectapheleia/avl-tutorials) | AVL Tutorials and introduction presentations |
 
