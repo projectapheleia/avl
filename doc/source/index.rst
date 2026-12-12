@@ -60,6 +60,7 @@ Additional Libraries / UVCs
 * `avl-jtag <https://avl-jtag.readthedocs.io/en/latest/>`_ - JTAG UVC for Apheleia Verification Library
 * `avl-spi <https://avl-spi.readthedocs.io/en/latest/>`_ - SPI UVC for Apheleia Verification Library
 * `avl-ethernet <https://avl-ethernet.readthedocs.io/en/latest/>`_ - Ethernet UVC for Apheleia Verification Library
+* `avl-lpddr <https://github.com/projectapheleia/avl-lpddr>`_ - LPDDR UVC for Apheleia Verification Library
 * `avl-riscv-coverage <https://avl-riscv-coverage.readthedocs.io/en/latest/>`_ - RISC-V Coverage collection from trace framework
 
 Indices and tables

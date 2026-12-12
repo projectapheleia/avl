@@ -21,6 +21,7 @@
 
 ### Changed
  - README and documentation: added [avl-ethernet](https://github.com/projectapheleia/avl-ethernet) (Ethernet UVC) to the Additional Libraries / UVCs lists.
+ - README and documentation: added [avl-lpddr](https://github.com/projectapheleia/avl-lpddr) (LPDDR UVC) to the Additional Libraries / UVCs lists.
  - README and documentation: added an Industry Support section to the README and the documentation front page, carrying the Cadence logo and Cadence's statement of support for AVL with its verification tools.
 
 ## [v1.2.0] - 2026-09-19
