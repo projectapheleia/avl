@@ -19,11 +19,21 @@ carrying exactly one defect::
     mutants/2/example_hdl.sv    result = a * b;     mutant 2
 
 Six classes are a single swapped operator: ``arith``, ``bitwise``, ``compare``,
-``logical``, ``shift`` and ``unary``. The other ten rewrite something larger,
-and reach defects an operator swap cannot. ``pipeline`` gives a registered
-signal an extra stage so that it arrives one cycle late - a timing defect rather
-than a logical one, and the kind a scoreboard that is loose about when it
-compares will happily miss. ``sign`` negates the value assigned to a signed
+``logical``, ``shift`` and ``unary``. Three more are the slip of a finger rather
+than a wrong choice of operator: ``logical_bitwise`` writes ``&&``, ``||`` and
+``!`` as ``&``, ``|`` and ``~``, ``bitwise_logical`` is the same slip the other
+way, and ``typo`` covers the remaining operators that differ from a neighbour by
+one character, ``>>>`` from ``>>`` and ``^`` from ``~^``. These are only offered
+where the slip can change the design: a logical operator and its bitwise twin
+agree on single bits, so most such sites are no defect at all.
+
+The other fourteen classes rewrite something larger, and reach defects an
+operator swap cannot. ``signal`` reads the wrong signal, swapping each reference
+for the one signal most like it. ``constant`` gets an integer literal wrong by one, ``case``
+exchanges two neighbouring case items or drops one so that its label takes the
+default, and ``concat`` exchanges two neighbouring elements of a concatenation. ``pipeline`` gives a registered signal an extra stage so that it
+arrives one cycle late - a timing defect rather than a logical one, and the
+kind a scoreboard that is loose about when it compares will happily miss. ``sign`` negates the value assigned to a signed
 variable, modelling a sign that was dropped or applied the wrong way round.
 ``statement`` drops a registered assignment so its register holds, ``condition``
 holds a branch open and shut, ``operand`` turns a non-commutative operator
@@ -101,7 +111,143 @@ MUTATIONS = {
         "UnaryLogicalNotExpression": ("!", ""),
         "UnaryBitwiseNotExpression": ("~", ""),
     },
+    "logical_bitwise": {
+        "LogicalAndExpression": ("&&", "&"),
+        "LogicalOrExpression": ("||", "|"),
+        "UnaryLogicalNotExpression": ("!", "~"),
+    },
+    "bitwise_logical": {
+        "BinaryAndExpression": ("&", "&&"),
+        "BinaryOrExpression": ("|", "||"),
+        "UnaryBitwiseNotExpression": ("~", "!"),
+    },
+    "typo": {
+        "ArithmeticShiftRightExpression": (">>>", ">>"),
+        "LogicalShiftRightExpression": (">>", ">>>"),
+        "BinaryXorExpression": ("^", "~^"),
+        "BinaryXnorExpression": ("~^", "^"),
+    },
 }
+
+# The last three classes above are typing slips: an operator written as the one
+# a character away from it. What sets them apart from the six before them is
+# that most of their sites are no defect at all, so each is filtered down to the
+# sites where the slip can be seen.
+#
+# A logical operator and its bitwise twin agree whenever both operands are a
+# single bit, which in RTL that lints clean is nearly always. On single bits
+# the slip only shows through precedence - & binds tighter than |, and both
+# tighter than && and || - so
+#
+#     p || q && r    ->    p | q && r        is (p | q) && r, and differs
+#     p || q && r    ->    p || q & r        is p || (q & r), and does not
+#
+# and only the first is offered. Whether the operands regroup is not worked out
+# from a precedence table; the mutated expression is parsed again and its
+# operands compared with the ones it had.
+#
+# On vectors the two always differ: a && b asks whether both are non-zero, and
+# a & b whether they have a bit in common. Written the logical way round the
+# slip is a plain splice. Written the bitwise way round it is not, because the
+# result drops from a vector to a single bit and every expression it takes part
+# in is suddenly the wrong width - a mutant that fails to build and is scored as
+# detected without a testbench having noticed anything. So the value is what the
+# slip would compute and the width is what the golden expression had,
+#
+#     a & b    ->    $bits(a & b)'(|(a) && |(b))
+#     ~a       ->    $bits(a)'(!(|(a)))
+#
+# which is the zero extension the language would have applied anyway, spelled
+# out, with each operand reduced to the truth value && would have taken of it.
+LOGICAL_BITWISE = "logical_bitwise"
+BITWISE_LOGICAL = "bitwise_logical"
+TYPO = "typo"
+TYPO_CLASSES = (LOGICAL_BITWISE, BITWISE_LOGICAL, TYPO)
+
+BITWISE_LOGICAL_BINARY = "$bits({left} {old} {right})'({any_left} {new} {any_right})"
+BITWISE_LOGICAL_UNARY = "$bits({operand})'(!({any_operand}))"
+
+# Types whose width is whatever their packed dimensions say, one bit with none.
+# Anything else - an int, a struct, a typedef - is a width this file alone does
+# not give, and a signal of such a type is never taken to be a single bit.
+SCALAR_TYPES = {"LogicType", "BitType", "RegType", "ImplicitType"}
+
+# Expressions that are a single bit whatever they are built from.
+SINGLE_BIT_KINDS = {
+    "EqualityExpression",
+    "InequalityExpression",
+    "CaseEqualityExpression",
+    "CaseInequalityExpression",
+    "WildcardEqualityExpression",
+    "WildcardInequalityExpression",
+    "LessThanExpression",
+    "LessThanEqualExpression",
+    "GreaterThanExpression",
+    "GreaterThanEqualExpression",
+    "LogicalAndExpression",
+    "LogicalOrExpression",
+    "LogicalImplicationExpression",
+    "LogicalEquivalenceExpression",
+    "UnaryLogicalNotExpression",
+    "UnaryBitwiseAndExpression",
+    "UnaryBitwiseOrExpression",
+    "UnaryBitwiseXorExpression",
+    "UnaryBitwiseNandExpression",
+    "UnaryBitwiseNorExpression",
+    "UnaryBitwiseXnorExpression",
+    "InsideExpression",
+}
+
+# Expressions as wide as their operands, so a single bit when those all are.
+SAME_WIDTH_KINDS = {
+    "BinaryAndExpression",
+    "BinaryOrExpression",
+    "BinaryXorExpression",
+    "BinaryXnorExpression",
+    "UnaryBitwiseNotExpression",
+}
+
+# Where an expression is only ever asked whether it is zero. a | b is non-zero
+# exactly when a || b is true, so in these places that pair cannot be told apart
+# whatever the widths. A comparison against zero asks the same question, and is
+# recognised by the literal on its other side.
+TRUTH_CONTEXTS = {
+    "ConditionalPattern",
+    "LogicalAndExpression",
+    "LogicalOrExpression",
+    "UnaryLogicalNotExpression",
+    "UnaryBitwiseOrExpression",
+    "UnaryBitwiseNorExpression",
+}
+TRUTH_COMPARISONS = {"EqualityExpression", "InequalityExpression"}
+
+# Operators whose operands are sized and signed together, so that one unsigned
+# operand makes all of them unsigned. This is what decides whether >>> shifts a
+# sign in: s >>> 1 is an arithmetic shift standing alone and a logical one in
+# (s >>> 1) ^ u, where the unsigned u has made s unsigned first.
+SIGN_SHARING = {
+    "AddExpression",
+    "SubtractExpression",
+    "MultiplyExpression",
+    "DivideExpression",
+    "ModExpression",
+    "BinaryAndExpression",
+    "BinaryOrExpression",
+    "BinaryXorExpression",
+    "BinaryXnorExpression",
+}
+SIGN_COMPARING = {
+    "EqualityExpression",
+    "InequalityExpression",
+    "LessThanExpression",
+    "LessThanEqualExpression",
+    "GreaterThanExpression",
+    "GreaterThanEqualExpression",
+}
+SIGN_KEEPING = {"UnaryMinusExpression", "UnaryPlusExpression", "UnaryBitwiseNotExpression"}
+RIGHT_SHIFTS = {"ArithmeticShiftRightExpression", "LogicalShiftRightExpression"}
+SHIFTS = RIGHT_SHIFTS | {"ArithmeticShiftLeftExpression", "LogicalShiftLeftExpression"}
+ZERO_LITERAL = re.compile(r"(\d+\s*)?'\s*[sS]?[bBoOdDhH]\s*[0_]+|'0|0+")
 
 # Pipeline defects are structural rather than a swapped operator: a registered
 # assignment gains an extra stage, so the signal arrives one cycle late. The
@@ -250,8 +396,132 @@ NONBLOCKING = "nonblocking"
 BLOCKING_KIND = "NonblockingAssignmentExpression"
 NONBLOCKING_KIND = "AssignmentExpression"
 
+# The typing slips come last, so that asking for a handful of mutations of every
+# class still reaches the classes that were here before them.
+# Constant defects get a literal wrong by the least it can be wrong,
+#
+#     '0       ->   '1          1'b0   ->   1'b1
+#     8'd3     ->   8'd4        cnt + 1   ->   cnt + 0
+#
+# which is a reset value, a threshold, an increment or a tie-off that is not
+# what the specification said. A sized literal goes up by one, or down where
+# going up would not fit; an unsized one goes down by one, or from zero to one,
+# so the mutant is never a number its context is too narrow for.
+#
+# A literal is left alone wherever changing it is a change to the structure
+# rather than to a value: a dimension, a range, a parameter, a bit select, a
+# replication count, a loop bound, a generate condition, a delay. A case label
+# is left to the case class.
+CONSTANT = "constant"
+CONSTANT_KINDS = {
+    "IntegerLiteralExpression",
+    "IntegerVectorExpression",
+    "UnbasedUnsizedLiteralExpression",
+}
+CONSTANT_BASED = re.compile(r"(\d[\d_]*)?(\s*'\s*[sS]?([bBoOdDhH])\s*)([0-9a-fA-F_]+)")
+CONSTANT_RADIX = {"b": 2, "o": 8, "d": 10, "h": 16}
+CONSTANT_FORMAT = {"b": "b", "o": "o", "d": "d", "h": "x"}
+
+# Constructs whose header is structure and whose body is logic, with the part
+# that is the body. A literal under one of these is only a site inside it.
+CONSTANT_BODIES = {
+    "ForLoopStatement": ("statement",),
+    "LoopGenerate": ("block",),
+    "IfGenerate": ("block", "elseClause"),
+    "StandardCaseItem": ("clause",),
+}
+CONSTANT_SKIP_PARENTS = {"BitSelect", "DelayControl", "Delay3"}
+
+# Case defects work on the items of a case statement,
+#
+#     2'd0: y = a;          2'd0: y = b;
+#     2'd1: y = b;    ->    2'd1: y = a;        two neighbours swapped
+#
+#     2'd1: y = b;    ->                        dropped, so that 2'd1 takes
+#     default: y = '0;      default: y = '0;    the default
+#
+# which is a decoder or a state machine with two entries crossed, or with one
+# missing. The condition class only reaches if and ?:, so without this a design
+# whose control is all case statements has nothing mutated in it. An item is
+# only dropped where there is a default to catch it: without one the mutant is
+# a latch or an unassigned variable, not a wrong decode.
+#
+# A wildcard label is narrowed, one wildcard digit at a time,
+#
+#     4'b1??0: y = b;    ->    4'b10?0: y = b;
+#
+# which is a decode that matches less than it should: the encodings left out
+# take a later item or the default. Only casez, casex and case inside have
+# wildcards, and only a case with a default is narrowed. The digit becomes 0,
+# or 1 where 0 would change nothing or would leave the item nothing of its own
+# to match - an earlier item already taking those encodings - which a
+# simulator may refuse to build. Widening is not offered: it can make two items
+# overlap, which under unique is an error rather than a wrong decode.
+CASE = "case"
+CASE_KIND = "CaseStatement"
+CASE_SWAP = "CaseSwap"
+CASE_DROP = "CaseDrop"
+CASE_NARROW = "CaseNarrow"
+CASE_LABEL = re.compile(r"(\d[\d_]*)\s*'\s*[sS]?([bBoOdDhH])\s*([0-9a-fA-FxXzZ?_]+)")
+CASE_DIGIT_BITS = {"b": 1, "o": 3, "h": 4}
+# Above this many wildcard bits the encodings of a label are not enumerated,
+# and the narrowing is offered unchecked.
+CASE_ENUMERATE = 12
+
+# Concatenation defects swap two neighbouring elements,
+#
+#     {hi, lo}   ->   {lo, hi}
+#
+# which is a field, a byte or a padding bit on the wrong side. The width of the
+# whole is unchanged, so the mutant builds whatever the widths of the two.
+CONCAT = "concat"
+CONCAT_KIND = "ConcatenationExpression"
+
+# Signal defects read the wrong signal,
+#
+#     y <= a_data;   ->   y <= b_data;
+#
+# which is the copy and paste bug: a block duplicated for a second channel with
+# one name left unchanged. Every reference could be swapped for every other
+# signal, which is far more mutants than anybody wants, so each reference gets
+# exactly one substitute: the signal of the same declared type and dimensions
+# that is declared nearest to it, the earlier of two equally near.
+#
+# The substitute has to leave a design that still builds and is still a design.
+# Outside a clocked block it is therefore only ever an input port or a register,
+# never something driven combinationally - reading one of those where it was not
+# read before can close a combinational loop, which a simulator refuses. Clocks
+# and resets are neither swapped nor swapped in, a signal is not swapped for the
+# target of the assignment it is read in, and a reference that is driven rather
+# than read - an assignment target, a port connection - is not a site.
+SIGNAL = "signal"
+SIGNAL_KINDS = {"IdentifierName", "IdentifierSelectName"}
+
+# What --list-types says about each of them, beyond the operators.
+TYPO_NOTES = {
+    LOGICAL_BITWISE: (
+        "A logical operator is written as its bitwise twin. The two agree",
+        "on single bits, so a site is only offered where they cannot: on",
+        "a vector, or where the swap hands an operand to a neighbouring",
+        "operator, since & and | bind tighter than && and ||.",
+    ),
+    BITWISE_LOGICAL: (
+        "The same slip the other way. On a vector the result is cast",
+        "back to the width the expression had, so that the mutant still",
+        "compiles without width warnings: a & b becomes",
+        "$bits(a & b)'(|(a) && |(b)).",
+    ),
+    TYPO: (
+        "The other operators one character from a neighbour. A right",
+        "shift is only offered where its left operand is signed, the one",
+        "place >>> and >> differ. <<< and << never do, == and === differ",
+        "only on X and Z, and * for ** can change the width of the result,",
+        "so none of those is offered.",
+    ),
+}
+
 ALL_TYPES = [
-    *MUTATIONS,
+    *(group for group in MUTATIONS if group not in TYPO_CLASSES),
     PIPELINE,
     SIGN,
     ARRAY_PACKED,
@@ -262,6 +532,11 @@ ALL_TYPES = [
     OPERAND,
     BLOCKING,
     NONBLOCKING,
+    *TYPO_CLASSES,
+    CONSTANT,
+    CASE,
+    CONCAT,
+    SIGNAL,
 ]
 
 # Every line a mutation changes is marked, so that a mutant turning up in an
@@ -400,6 +675,24 @@ def _is_signed(data_type) -> bool:
     return _kind(data_type) in SIGNED_BY_DEFAULT
 
 
+def _port_type(node, previous):
+    """
+    Return the type an ANSI port is declared with.
+
+    A port that gives neither a direction nor a type takes both from the port
+    before it: in ``input logic [7:0] a, b`` the second is eight bits as well.
+
+    :param node: An ImplicitAnsiPort syntax node.
+    :param previous: The type of the port before it in the list, or None.
+    :return: The type syntax node, the previous port's where it is inherited.
+    """
+    header = node.header
+    span = header.sourceRange
+    if span.start.offset == span.end.offset and previous is not None:
+        return previous
+    return getattr(header, "dataType", None)
+
+
 def signed_variables(tree) -> dict[str, set[str]]:
     """
     Collect the signed variables of every module in a file, by module.
@@ -414,6 +707,7 @@ def signed_variables(tree) -> dict[str, set[str]]:
     :rtype: dict[str, set[str]]
     """
     signed: dict[str, set[str]] = {}
+    port = [None]
 
     def visit(node):
         kind = _kind(node)
@@ -421,9 +715,11 @@ def signed_variables(tree) -> dict[str, set[str]]:
         if kind == "DataDeclaration":
             if not _is_signed(node.type):
                 return
-            names = [d.name.valueText for d in node.declarators]
+            # The list is the declarators and the commas between them.
+            names = [d.name.valueText for d in node.declarators if _kind(d) == "Declarator"]
         elif kind == "ImplicitAnsiPort":
-            if not _is_signed(getattr(node.header, "dataType", None)):
+            port[0] = _port_type(node, port[0])
+            if not _is_signed(port[0]):
                 return
             names = [node.declarator.name.valueText]
         else:
@@ -435,6 +731,539 @@ def signed_variables(tree) -> dict[str, set[str]]:
 
     tree.root.visit(visit)
     return signed
+
+
+def declarations(tree, src: str = "") -> dict[tuple[str, str], dict | None]:
+    """
+    Collect the shape of every signal declared in a file, by module and name.
+
+    Like :func:`signed_variables` this reads what is written rather than
+    elaborating the design. It is what lets the typing slip classes tell a
+    single bit from a vector, and a signed variable from an unsigned one.
+
+    :param tree: A parsed syntax tree.
+    :param src: The source text the tree came from. Needed only for ``like``.
+    :type src: str
+    :return: Per module and name, the number of packed and unpacked dimensions
+             and whether the signal is signed. ``packed`` is None where the type
+             does not give a width. ``like`` is the same for two signals exactly
+             when they are declared with the same type and dimensions,
+             ``direction`` is that of a port, and ``order`` counts declarations
+             from the top of the file. ``scope`` is the node the declaration
+             belongs to - the module, a generate block, a begin-end block, a
+             function - and ``offset`` is where the name is declared, which
+             together say where the name can be seen from. The whole entry is
+             None where one name
+             is declared more than once with different shapes.
+    :rtype: dict[tuple[str, str], dict | None]
+    """
+    found: dict[tuple[str, str], dict | None] = {}
+    port = [None, None]
+
+    def written(nodes) -> str:
+        return " ".join(
+            "".join(src[n.sourceRange.start.offset : n.sourceRange.end.offset].split())
+            for n in nodes
+        )
+
+    def visit(node):
+        kind = _kind(node)
+        direction = None
+
+        if kind in ("DataDeclaration", "NetDeclaration"):
+            data_type = node.type
+            declarators = [d for d in node.declarators if _kind(d) == "Declarator"]
+        elif kind == "ImplicitAnsiPort":
+            # A port that names no type takes its direction from the port
+            # before it as well.
+            inherited = _port_type(node, port[0]) is port[0] and port[0] is not None
+            data_type = port[0] = _port_type(node, port[0])
+            if not inherited or port[1] is None:
+                port[1] = getattr(getattr(node.header, "direction", None), "valueText", "")
+            direction = port[1] or None
+            declarators = [node.declarator]
+        else:
+            return
+
+        # logic, bit, reg and a bare range are one family: a wire [7:0] and a
+        # logic [7:0] can stand in for each other. Anything else is only like
+        # another signal declared with the very same type.
+        packed = None
+        if _kind(data_type) in SCALAR_TYPES:
+            packed = len(data_type.dimensions)
+            family = written(data_type.dimensions)
+        else:
+            family = "type " + written([data_type] if data_type is not None else [])
+
+        module = _enclosing_module(node)
+        # A port belongs to the module, not to the header it is written in.
+        scope = _module_of(node) if kind == "ImplicitAnsiPort" else node.parent
+        for declarator in declarators:
+            shape = {
+                "scope": scope,
+                "offset": declarator.name.range.start.offset,
+                "packed": packed,
+                "unpacked": len(declarator.dimensions),
+                "signed": _is_signed(data_type),
+                "like": (family, _is_signed(data_type), written(declarator.dimensions)),
+                "direction": direction,
+                "order": len(found),
+            }
+            key = (module, declarator.name.valueText)
+
+            # A name declared twice is a local shadowing a signal, and which of
+            # the two a reference means is a question of scope.
+            if key in found:
+                same = found[key] is not None and all(
+                    found[key][field] == shape[field] for field in ("packed", "unpacked", "like")
+                )
+                found[key] = found[key] if same else None
+            else:
+                found[key] = shape
+
+    tree.root.visit(visit)
+    return found
+
+
+def case_pattern(text: str, wild: str) -> tuple[int, int, int] | None:
+    """
+    Read a case label as the encodings it matches.
+
+    :param text: The label, a sized based literal such as ``4'b1??0``.
+    :type text: str
+    :param wild: The digits that match anything in this kind of case.
+    :type wild: str
+    :return: (width, mask, value), a selector s matching where
+             ``s & mask == value``, or None if the label is not a literal that
+             can be read this way.
+    :rtype: tuple[int, int, int] | None
+    """
+    match = CASE_LABEL.fullmatch(text)
+    if match is None:
+        return None
+    width, radix, digits = int(match[1].replace("_", "")), match[2].lower(), match[3].replace("_", "")
+    if width == 0:
+        return None
+
+    if radix == "d":
+        if not digits.isdigit():
+            return None
+        return width, (1 << width) - 1, int(digits) & ((1 << width) - 1)
+
+    per = CASE_DIGIT_BITS[radix]
+    bits = ""
+    for digit in digits:
+        if digit in wild:
+            bits += "?" * per
+        elif digit in "xXzZ?":
+            # An x or z that is not a wildcard here never matches anything.
+            return None
+        else:
+            try:
+                bits += format(int(digit, 1 << per), f"0{per}b")
+            except ValueError:
+                return None
+    # A short literal is extended with zeros, or with its leading wildcard.
+    bits = bits[-width:].rjust(width, "?" if bits[0] == "?" else "0")
+
+    mask = int("".join("0" if b == "?" else "1" for b in bits), 2)
+    value = int("".join("0" if b == "?" else b for b in bits), 2)
+    return width, mask, value
+
+
+def case_narrows(before, after, rivals) -> bool:
+    """
+    Whether narrowing a case label from one pattern to another changes the
+    decode and leaves the item something of its own to match.
+
+    :param before: The label as written, from :func:`case_pattern`.
+    :param after: The narrowed label, from :func:`case_pattern`.
+    :param rivals: The patterns that take an encoding ahead of this label, or
+                   to the same body.
+    :return: True if some encoding the label loses was this label's own, and
+             so is some encoding it keeps. True also where the label has too
+             many wildcard bits to enumerate.
+    :rtype: bool
+    """
+    if after is None or after == before:
+        return False
+    width, mask, value = before
+    free = [bit for bit in range(width) if not mask >> bit & 1]
+    if len(free) > CASE_ENUMERATE:
+        return True
+
+    rivals = [(m, v) for w, m, v in rivals if w == width]
+    lost = kept = False
+    for pick in range(1 << len(free)):
+        encoding = value
+        for n, bit in enumerate(free):
+            encoding |= (pick >> n & 1) << bit
+        if any(encoding & m == v for m, v in rivals):
+            continue
+        if encoding & after[1] == after[2]:
+            kept = True
+        else:
+            lost = True
+        if lost and kept:
+            return True
+    return False
+
+
+def bump_literal(text: str) -> str | None:
+    """
+    Return an integer literal changed by the least it can be.
+
+    :param text: The literal as written, such as ``8'd3``, ``'0`` or ``1``.
+    :type text: str
+    :return: The changed literal, or None if it holds an X or a Z or is not an
+             integer literal at all.
+    :rtype: str | None
+    """
+    text = text.strip()
+
+    if text in ("'0", "'1"):
+        return "'1" if text == "'0" else "'0"
+
+    # An unsized number takes the width of what it is used with, so it only
+    # ever moves to a value that fits wherever the original did.
+    if re.fullmatch(r"\d[\d_]*", text):
+        value = int(text.replace("_", ""))
+        return str(value - 1 if value else 1)
+
+    match = CONSTANT_BASED.fullmatch(text)
+    if match is None:
+        return None
+
+    size, base, radix, digits = match.groups()
+    digits = digits.replace("_", "")
+    try:
+        value = int(digits, CONSTANT_RADIX[radix.lower()])
+    except ValueError:
+        return None
+
+    width = int(size.replace("_", "")) if size else 32
+    value = value + 1 if value + 1 < 2**width else value - 1
+    if value < 0:
+        return None
+
+    changed = format(value, CONSTANT_FORMAT[radix.lower()])
+    if radix.lower() != "d":
+        changed = changed.zfill(len(digits))
+    if digits.isupper():
+        changed = changed.upper()
+    return f"{size or ''}{base}{changed}"
+
+
+def _unwrap(node):
+    """
+    Return the expression inside any parentheses around a node.
+
+    :param node: A pyslang syntax node.
+    :return: The innermost expression that is not a parenthesised one.
+    """
+    while _kind(node) == "ParenthesizedExpression":
+        node = node.expression
+    return node
+
+
+def single_bit(node, src: str, declared: dict) -> bool:
+    """
+    Return whether an expression can be shown to be one bit wide.
+
+    False means not shown, rather than shown to be wider: a struct member, a
+    function call or a parameter is simply not known from this file.
+
+    :param node: The expression.
+    :param src: The source text the expression came from.
+    :type src: str
+    :param declared: The declared signals, from :func:`declarations`.
+    :type declared: dict
+    :return: True if the expression is certainly a single bit.
+    :rtype: bool
+    """
+    node = _unwrap(node)
+    kind = _kind(node)
+
+    if kind in SINGLE_BIT_KINDS:
+        return True
+
+    if kind in SAME_WIDTH_KINDS:
+        operands = [node.operand] if hasattr(node, "operand") else [node.left, node.right]
+        return all(single_bit(o, src, declared) for o in operands)
+
+    if kind == "ConditionalExpression":
+        return single_bit(node.left, src, declared) and single_bit(node.right, src, declared)
+
+    span = node.sourceRange
+    text = src[span.start.offset : span.end.offset].strip()
+
+    if kind == "IntegerVectorExpression":
+        return re.match(r"1\s*'", text) is not None
+
+    if kind == "IdentifierName":
+        shape = declared.get((_enclosing_module(node), text))
+        return shape is not None and shape["packed"] == 0 and shape["unpacked"] == 0
+
+    if kind == "IdentifierSelectName":
+        shape = declared.get((_enclosing_module(node), text.split("[")[0].strip()))
+        if shape is None or shape["packed"] is None:
+            return False
+
+        # Each index takes one dimension off, so indexing every dimension the
+        # declaration has leaves one bit. A range select leaves however many
+        # bits its bounds say, which is not worked out here.
+        selects = [s for s in node.selectors if _kind(s) == "ElementSelect"]
+        if any(_kind(getattr(s, "selector", None)) != "BitSelect" for s in selects):
+            return False
+        return len(selects) == len(node.selectors) == shape["packed"] + shape["unpacked"]
+
+    return False
+
+
+def signed_expression(node, src: str, declared: dict) -> bool:
+    """
+    Return whether an expression can be shown to be signed.
+
+    :param node: The expression.
+    :param src: The source text the expression came from.
+    :type src: str
+    :param declared: The declared signals, from :func:`declarations`.
+    :type declared: dict
+    :return: True if the expression is certainly signed.
+    :rtype: bool
+    """
+    node = _unwrap(node)
+    kind = _kind(node)
+    span = node.sourceRange
+    text = src[span.start.offset : span.end.offset].strip()
+
+    if kind == "IdentifierName":
+        shape = declared.get((_enclosing_module(node), text))
+        return shape is not None and shape["signed"]
+
+    # A plain decimal number is signed; a based one only if it says so.
+    if kind == "IntegerLiteralExpression":
+        return True
+    if kind == "IntegerVectorExpression":
+        return re.search(r"'\s*[sS]", text) is not None
+    if kind == "InvocationExpression":
+        return text.startswith("$signed")
+
+    if kind in SIGN_SHARING:
+        return signed_expression(node.left, src, declared) and signed_expression(
+            node.right, src, declared
+        )
+    if kind == "ConditionalExpression":
+        return signed_expression(node.left, src, declared) and signed_expression(
+            node.right, src, declared
+        )
+    if kind in SHIFTS:
+        return signed_expression(node.left, src, declared)
+    if kind in SIGN_KEEPING:
+        return signed_expression(node.operand, src, declared)
+
+    return False
+
+
+def _keeps_sign(node, src: str, declared: dict) -> bool:
+    """
+    Return whether an expression is left signed by the expression around it.
+
+    Climbs through every operator that sizes and signs its operands together,
+    and gives up at the first one with an operand that is not signed.
+
+    :param node: The expression.
+    :param src: The source text the expression came from.
+    :type src: str
+    :param declared: The declared signals, from :func:`declarations`.
+    :type declared: dict
+    :return: False if something around the expression is known to make it unsigned.
+    :rtype: bool
+    """
+    child, parent = node, node.parent
+    while parent is not None:
+        kind = _kind(parent)
+
+        if kind in SIGN_SHARING | SIGN_COMPARING | {"ConditionalExpression"}:
+            other = parent.right if parent.left is child else parent.left
+            if not signed_expression(other, src, declared):
+                return False
+            # A comparison is one bit whatever it compared: nothing above it
+            # reaches its operands.
+            if kind in SIGN_COMPARING:
+                return True
+        elif kind in SHIFTS:
+            # The amount is on its own; only the value shifted shares.
+            if parent.right is child:
+                return True
+        elif kind not in SIGN_KEEPING | {"ParenthesizedExpression"}:
+            return True
+
+        child, parent = parent, parent.parent
+    return True
+
+
+def _truth_context(node, src: str) -> bool:
+    """
+    Return whether an expression is only ever tested for being non-zero.
+
+    :param node: The expression.
+    :param src: The source text the expression came from.
+    :type src: str
+    :return: True if it is a branch decision, the operand of a logical operator
+             or an or-reduction, or one side of a comparison against zero.
+    :rtype: bool
+    """
+    child = node
+    parent = node.parent
+    while _kind(parent) == "ParenthesizedExpression":
+        child, parent = parent, parent.parent
+
+    if _kind(parent) in TRUTH_CONTEXTS:
+        return True
+
+    if _kind(parent) in TRUTH_COMPARISONS:
+        other = parent.right if parent.left is child else parent.left
+        span = _unwrap(other).sourceRange
+        return ZERO_LITERAL.fullmatch(src[span.start.offset : span.end.offset].strip()) is not None
+
+    return False
+
+
+def _regrouped(node, src: str, replacement: str) -> tuple[int, int, int, int] | None:
+    """
+    Return the operands a binary operator has once it has been swapped.
+
+    The operators a typing slip confuses sit at different precedences, so the
+    slip can hand an operand to a neighbouring operator: ``p | q && r`` is
+    ``(p | q) && r`` where ``p || q && r`` was ``p || (q && r)``. Rather than
+    reason about precedence and associativity, the expression is spliced and
+    parsed again, and the operator's operands compared with what they were.
+
+    :param node: The binary expression.
+    :param src: The source text the expression came from.
+    :type src: str
+    :param replacement: The operator to swap in.
+    :type replacement: str
+    :return: Where the left and right operands start and end in the golden
+             source, or None if that could not be established.
+    :rtype: tuple[int, int, int, int] | None
+    """
+    syntax = _pyslang()
+
+    # Precedence cannot reach past the expression the operator is part of, and
+    # an assignment parses differently standing alone, so stop short of one.
+    top = node
+    while _kind(top.parent).endswith("Expression") and _kind(top.parent) not in SIGN_KINDS:
+        top = top.parent
+
+    base = top.sourceRange.start.offset
+    token = node.operatorToken.range
+    at = token.start.offset - base
+    text = src[base : top.sourceRange.end.offset]
+    spliced = text[:at] + replacement + text[token.end.offset - base :]
+    moved = len(replacement) - (token.end.offset - token.start.offset)
+
+    tree = syntax.SyntaxTree.fromText(spliced)
+    if any(d.isError() for d in tree.diagnostics):
+        return None
+
+    operands = []
+
+    def visit(other):
+        operator = getattr(other, "operatorToken", None)
+        if operator is None or not _kind(other) or not hasattr(other, "left"):
+            return
+        if operator.range.start.offset == at:
+            operands.append(
+                (
+                    other.left.sourceRange.start.offset,
+                    other.left.sourceRange.end.offset,
+                    other.right.sourceRange.start.offset,
+                    other.right.sourceRange.end.offset,
+                )
+            )
+
+    tree.root.visit(visit)
+    if len(operands) != 1:
+        return None
+
+    # Back to offsets in the golden source: everything after the operator sits
+    # where the splice pushed it.
+    return tuple(base + (o - moved if o > at else o) for o in operands[0])
+
+
+def _operands(node) -> tuple[int, int, int, int]:
+    """
+    Return where the operands of a binary expression start and end.
+
+    :param node: The binary expression.
+    :return: The start and end of the left operand, then of the right.
+    :rtype: tuple[int, int, int, int]
+    """
+    left, right = node.left.sourceRange, node.right.sourceRange
+    return (left.start.offset, left.end.offset, right.start.offset, right.end.offset)
+
+
+def _regroups(node, src: str, replacement: str) -> bool:
+    """
+    Return whether swapping a binary operator changes what its operands are.
+
+    :param node: The binary expression.
+    :param src: The source text the expression came from.
+    :type src: str
+    :param replacement: The operator to swap in.
+    :type replacement: str
+    :return: True if the operands change, or if that could not be established.
+    :rtype: bool
+    """
+    return _regrouped(node, src, replacement) != _operands(node)
+
+
+def _one_bit_context(node, src: str, declared: dict) -> bool:
+    """
+    Return whether an expression is evaluated at a width of one bit.
+
+    An operand is widened to the expression it sits in before its operator is
+    applied, so a single bit is not always a single bit: assigned to an eight
+    bit ``y``, ``~a`` inverts all eight and ``!a`` only the one. This climbs
+    through whatever shares its width with the expression and looks at what is
+    found on the other side.
+
+    :param node: The expression.
+    :param src: The source text the expression came from.
+    :type src: str
+    :param declared: The declared signals, from :func:`declarations`.
+    :type declared: dict
+    :return: True if nothing around the expression can be shown to widen it.
+    :rtype: bool
+    """
+    child, parent = node, node.parent
+    while parent is not None:
+        kind = _kind(parent)
+
+        # Tested for being non-zero, or an element of a concatenation: the
+        # expression is as wide as it is by itself.
+        if kind in TRUTH_CONTEXTS or kind == "ConcatenationExpression":
+            return True
+
+        if kind in SIGN_KINDS:
+            return parent.right is child and single_bit(parent.left, src, declared)
+
+        if kind in SHIFTS:
+            if parent.right is child:
+                return True
+        elif kind in SIGN_SHARING | SIGN_COMPARING | {"ConditionalExpression"}:
+            other = parent.right if parent.left is child else parent.left
+            if not single_bit(other, src, declared):
+                return False
+            if kind in SIGN_COMPARING:
+                return True
+        elif kind not in SIGN_KEEPING | {"ParenthesizedExpression"}:
+            return False
+
+        child, parent = parent, parent.parent
+    return False
 
 
 def references(tree, src: str) -> dict[tuple[str, str], dict]:
@@ -551,14 +1380,129 @@ def find_sites(path: str, types: list[str]) -> tuple[str, list[dict]]:
     # again below.
     refs = references(tree, src) if {WIDTH, BLOCKING, NONBLOCKING} & set(types) else {}
 
-    wanted = {}
+    # The typing slips need to know a single bit from a vector, and a signed
+    # variable from an unsigned one.
+    declared = declarations(tree, src) if {*TYPO_CLASSES, SIGNAL} & set(types) else {}
+
+    # One operator can belong to more than one class - && is swapped for || by
+    # logical and written as & by logical_bitwise - and those are different
+    # defects, so a kind carries every mutation that was asked for.
+    wanted: dict[str, list[tuple[str, str]]] = {}
     for group in types:
-        if group in MUTATIONS:
-            wanted.update(MUTATIONS[group])
+        for kind, (_, new_op) in MUTATIONS.get(group, {}).items():
+            wanted.setdefault(kind, []).append((group, new_op))
 
     sites: list[dict] = []
 
-    def operator_site(node, kind):
+    def text_of(node):
+        span = node.sourceRange
+        return src[span.start.offset : span.end.offset].strip()
+
+    def truth_of(node):
+        # The or-reduction of an operand: what a logical operator makes of it.
+        text = text_of(node)
+        return f"|{text}" if _kind(node) == "ParenthesizedExpression" else f"|({text})"
+
+    def extent(node):
+        span = node.sourceRange
+        return (span.start.offset, span.end.offset)
+
+    def slip(node, group, new_op):
+        """
+        Decide what a typing slip does at a site.
+
+        :return: None where the slip cannot change the design, an empty string
+                 where the operator alone is rewritten, and otherwise the start
+                 and end of what is replaced and the text that replaces it.
+        """
+        span = node.sourceRange
+        whole = (span.start.offset, span.end.offset)
+        old_op = node.operatorToken.valueText
+        unary = hasattr(node, "operand")
+
+        if group == TYPO:
+            if ">>" not in old_op:
+                return ""
+
+            # The two right shifts differ only in what they shift in at the
+            # top, and only a left operand that is signed - and still signed
+            # once the expression around it has had its say - has a sign to
+            # shift in.
+            if not _keeps_sign(node, src, declared):
+                return None
+            if signed_expression(node.left, src, declared):
+                return ""
+
+            # Nobody writes >>> without meaning it, so that one is offered
+            # unless its operand is plainly unsigned. >> is offered only where
+            # the operand is plainly signed.
+            left = _unwrap(node.left)
+            unsigned = (
+                _kind(left) == "IdentifierName"
+                and declared.get((_enclosing_module(node), text_of(left))) is not None
+            )
+            return "" if old_op == ">>>" and not unsigned else None
+
+        if unary:
+            # On one bit ! and ~ are the same operator - provided it is still
+            # one bit when the operator is applied. Anywhere wider, ~ inverts
+            # the bits the operand was extended with and ! does not.
+            if single_bit(node.operand, src, declared) and _one_bit_context(node, src, declared):
+                return None
+            if group == LOGICAL_BITWISE:
+                return ""
+            return (
+                *whole,
+                BITWISE_LOGICAL_UNARY.format(
+                    operand=text_of(node.operand), any_operand=truth_of(node.operand)
+                ),
+            )
+
+        narrow = single_bit(node.left, src, declared) and single_bit(node.right, src, declared)
+        either = "|" in old_op
+
+        if group == LOGICAL_BITWISE:
+            # The pair agree on single bits, and | agrees with || wherever the
+            # result is only tested for being non-zero, so there the slip shows
+            # only if it hands an operand to a neighbouring operator.
+            if narrow or (either and _truth_context(node, src)):
+                return "" if _regroups(node, src, new_op) else None
+            return ""
+
+        operands = _regrouped(node, src, new_op)
+        regrouped = operands != _operands(node)
+        if narrow:
+            return "" if regrouped else None
+
+        # The slip takes its operands as the language would hand them over, not
+        # as the golden expression grouped them: a && b | c is a && (b | c).
+        # The cast then goes round all of what the operator now covers, which
+        # is only possible where that is one expression in the golden source.
+        if operands is not None and regrouped:
+            wide = (operands[0], operands[3])
+            covers = node
+            while covers is not None and extent(covers) != wide:
+                covers = covers.parent if _kind(covers.parent).endswith("Expression") else None
+            if covers is not None:
+                left, right = src[operands[0] : operands[1]], src[operands[2] : operands[3]]
+                golden = src[wide[0] : wide[1]]
+                return (*wide, f"$bits({golden})'(|({left}) {new_op} |({right}))")
+
+        if either and _truth_context(node, src):
+            return None
+        return (
+            *whole,
+            BITWISE_LOGICAL_BINARY.format(
+                left=text_of(node.left),
+                right=text_of(node.right),
+                old=old_op,
+                new=new_op,
+                any_left=truth_of(node.left),
+                any_right=truth_of(node.right),
+            ),
+        )
+
+    def operator_site(node, kind, group, new_op):
         # A comparison that forms a branch decision belongs to the condition
         # class, which would otherwise generate the very same mutant. Only
         # handed over when condition was actually asked for, so that compare on
@@ -570,10 +1514,15 @@ def find_sites(path: str, types: list[str]) -> tuple[str, list[dict]]:
         ):
             return None
 
-        old_op, new_op = wanted[kind]
         span = node.sourceRange
         start, end = span.start.offset, span.end.offset
         token = node.operatorToken.range
+
+        # An operator that came out of a macro is not in this file at the
+        # offsets it reports - they index the macro's own text - so a splice
+        # there would land on whatever the file happens to hold instead.
+        if any(manager.isMacroLoc(at) for at in (span.start, span.end, token.start, token.end)):
+            return None
 
         # Rewrite the operator token by its own span rather than by a string
         # replace, so operands that happen to contain the operator text are
@@ -582,19 +1531,41 @@ def find_sites(path: str, types: list[str]) -> tuple[str, list[dict]]:
         mutated = (
             original[: token.start.offset - start] + new_op + original[token.end.offset - start :]
         )
+        edits = [(token.start.offset, token.end.offset, new_op)]
+
+        # A typing slip is only a defect where it can be seen, and written the
+        # bitwise way round on a vector it needs more than the operator
+        # rewritten to keep the widths around it as they were.
+        if group in TYPO_CLASSES:
+            rewrite = slip(node, group, new_op)
+            if rewrite is None:
+                return None
+            if rewrite:
+                edits = [rewrite]
+
+                # A slip that regrouped covers more than the operator it began
+                # at, and is reported as all of what it changed.
+                start, end = rewrite[0], rewrite[1]
+                original = src[start:end]
+                mutated = (
+                    original[: token.start.offset - start]
+                    + new_op
+                    + original[token.end.offset - start :]
+                )
 
         return {
-            "type": next(g for g in types if g in MUTATIONS and kind in MUTATIONS[g]),
-            "line": manager.getLineNumber(span.start),
+            "type": group,
+            "line": _line_of(src, start),
             "start": start,
             "end": end,
             "op_start": token.start.offset,
             "op_end": token.end.offset,
-            "operator": old_op,
+            # As it is written in the source: xnor is spelled both ~^ and ^~.
+            "operator": node.operatorToken.valueText,
             "mutated_operator": new_op,
             "original": " ".join(original.split()),
             "mutated": " ".join(mutated.split()),
-            "_edits": [(token.start.offset, token.end.offset, new_op)],
+            "_edits": edits,
         }
 
     def pipeline_site(node):
@@ -1071,6 +2042,397 @@ def find_sites(path: str, types: list[str]) -> tuple[str, list[dict]]:
             "_edits": [(right.start.offset, right.end.offset, SIGN_STMT.format(rhs=rhs))],
         }
 
+    def in_file(*nodes) -> bool:
+        # Whether none of these came out of a macro, whose offsets index the
+        # macro's own text rather than this file.
+        return not any(
+            manager.isMacroLoc(at)
+            for node in nodes
+            for at in (node.sourceRange.start, node.sourceRange.end)
+        )
+
+    def squash(node) -> str:
+        return " ".join(text_of(node).split())
+
+    def constant_site(node):
+        if not in_file(node) or SKIP_CONTEXTS & set(_ancestors(node)):
+            return None
+
+        parent = node.parent
+        if _kind(parent) in CONSTANT_SKIP_PARENTS:
+            return None
+        if _kind(parent) == "MultipleConcatenationExpression" and parent.expression is node:
+            return None
+
+        # Only inside the body of a loop, a generate or a case item: the
+        # header of each is structure.
+        child, above = node, node.parent
+        while above is not None:
+            bodies = CONSTANT_BODIES.get(_kind(above))
+            if bodies is not None and not any(getattr(above, b, None) is child for b in bodies):
+                return None
+            # The arguments of a system task are a format string and a file
+            # handle more often than they are a value.
+            if _kind(above) == "InvocationExpression" and text_of(above).startswith("$"):
+                if not text_of(above).startswith(("$signed", "$unsigned")):
+                    return None
+            child, above = above, above.parent
+
+        changed = bump_literal(text_of(node))
+        if changed is None:
+            return None
+
+        span = node.sourceRange
+        start, end = span.start.offset, span.end.offset
+
+        # Reported in the expression it is part of: 8'd3 on its own says very
+        # little about what was changed.
+        shown = parent if _kind(parent).endswith("Expression") and in_file(parent) else node
+        around = shown.sourceRange.start.offset
+        original = src[around : shown.sourceRange.end.offset]
+        mutated = original[: start - around] + changed + original[end - around :]
+
+        return {
+            "type": CONSTANT,
+            "line": _line_of(src, start),
+            "start": start,
+            "end": end,
+            "op_start": start,
+            "op_end": end,
+            "operator": text_of(node),
+            "mutated_operator": changed,
+            "original": " ".join(original.split()),
+            "mutated": " ".join(mutated.split()),
+            "_edits": [(start, end, changed)],
+        }
+
+    def case_sites(node):
+        items = [item for item in node.items if _kind(item)]
+        standard = [item for item in items if _kind(item) == "StandardCaseItem"]
+        default = [item for item in items if _kind(item) == "DefaultCaseItem"]
+        if not in_file(node, *items) or len(standard) + len(default) != len(items):
+            return []
+
+        selector = squash(node.expr)
+
+        def label(item):
+            span = item.sourceRange
+            return " ".join(src[span.start.offset : item.colon.range.start.offset].split())
+
+        def site(first, last, flavour, what, original, mutated, edits):
+            start, end = first.sourceRange.start.offset, last.sourceRange.end.offset
+            return {
+                "type": CASE,
+                "kind": flavour,
+                "line": _line_of(src, start),
+                "start": start,
+                "end": end,
+                "op_start": None,
+                "op_end": None,
+                "operator": "case",
+                "mutated_operator": what,
+                "original": f"{node.caseKeyword.valueText} ({selector}) {original}",
+                "mutated": mutated,
+                "_edits": edits,
+            }
+
+        made = []
+
+        # Two neighbours with their bodies exchanged, so each label now does
+        # what the other one should.
+        for one, two in zip(standard, standard[1:], strict=False):
+            if squash(one.clause) == squash(two.clause):
+                continue
+            a, b = one.clause.sourceRange, two.clause.sourceRange
+            made.append(
+                site(
+                    one,
+                    two,
+                    CASE_SWAP,
+                    "swapped",
+                    f"{label(one)} | {label(two)}",
+                    f"bodies of {label(one)} and {label(two)} swapped",
+                    [
+                        (a.start.offset, a.end.offset, text_of(two.clause)),
+                        (b.start.offset, b.end.offset, text_of(one.clause)),
+                    ],
+                )
+            )
+
+        # One item taken out, so its label falls through to the default. An
+        # item that already does what the default does is not worth removing.
+        for item in standard if default else []:
+            if squash(item.clause) == squash(default[0].clause):
+                continue
+            span = item.sourceRange
+            made.append(
+                site(
+                    item,
+                    item,
+                    CASE_DROP,
+                    "dropped",
+                    label(item),
+                    f"{label(item)} dropped, takes the default",
+                    [(span.start.offset, span.end.offset, "")],
+                )
+            )
+
+        # One wildcard digit of a label pinned, so the item matches less.
+        wild = "?zZ"
+        if node.caseKeyword.valueText == "casex" or str(node.matchesOrInside).strip() == "inside":
+            wild += "xX"
+        elif node.caseKeyword.valueText != "casez":
+            wild = ""
+
+        labels = [
+            (item, expr, case_pattern(text_of(expr).strip(), wild))
+            for item in standard
+            for expr in item.expressions
+            if _kind(expr)
+        ]
+        for at, (item, expr, pattern) in enumerate(labels if default and wild else []):
+            if pattern is None or _kind(expr) != "IntegerVectorExpression":
+                continue
+            # Whatever would take an encoding of this label ahead of it, or
+            # with the same body: the items above, and its own other labels.
+            rivals = [
+                p
+                for i, (other, _, p) in enumerate(labels)
+                if p is not None and i != at and (i < at or other is item)
+            ]
+            text = text_of(expr)
+            begin = expr.sourceRange.start.offset
+            digits = CASE_LABEL.fullmatch(text.strip()).start(3) + len(text) - len(text.lstrip())
+            for index in range(digits, len(text)):
+                if text[index] not in wild:
+                    continue
+                for pin in "01":
+                    changed = text[:index] + pin + text[index + 1 :]
+                    if case_narrows(pattern, case_pattern(changed.strip(), wild), rivals):
+                        break
+                else:
+                    continue
+                entry = site(
+                    item,
+                    item,
+                    CASE_NARROW,
+                    "narrowed",
+                    label(item),
+                    f"{text.strip()} narrowed to {changed.strip()}",
+                    [(begin + index, begin + index + 1, pin)],
+                )
+                entry["op_start"], entry["op_end"] = begin + index, begin + index + 1
+                made.append(entry)
+
+        return made
+
+    def concat_sites(node):
+        if SKIP_CONTEXTS & set(_ancestors(node)):
+            return []
+
+        elements = [e for e in node.expressions if _kind(e)]
+        if not in_file(node, *elements):
+            return []
+
+        span = node.sourceRange
+        start, end = span.start.offset, span.end.offset
+        whole = src[start:end]
+
+        made = []
+        for one, two in zip(elements, elements[1:], strict=False):
+            first, second = squash(one), squash(two)
+
+            # The same thing twice swaps to itself, and so do two zeros
+            # whatever their widths.
+            if first == second:
+                continue
+            if ZERO_LITERAL.fullmatch(first) and ZERO_LITERAL.fullmatch(second):
+                continue
+
+            a, b = one.sourceRange, two.sourceRange
+            mutated = (
+                whole[: a.start.offset - start]
+                + text_of(two)
+                + whole[a.end.offset - start : b.start.offset - start]
+                + text_of(one)
+                + whole[b.end.offset - start :]
+            )
+            made.append(
+                {
+                    "type": CONCAT,
+                    "line": _line_of(src, a.start.offset),
+                    "start": start,
+                    "end": end,
+                    "op_start": a.start.offset,
+                    "op_end": b.end.offset,
+                    "operator": f"{first}, {second}",
+                    "mutated_operator": f"{second}, {first}",
+                    "original": " ".join(whole.split()),
+                    "mutated": " ".join(mutated.split()),
+                    "_edits": [
+                        (a.start.offset, a.end.offset, text_of(two)),
+                        (b.start.offset, b.end.offset, text_of(one)),
+                    ],
+                }
+            )
+
+        return made
+
+    def names_in(node) -> set[str]:
+        # Every signal named anywhere inside an expression.
+        names = set()
+
+        def collect(inner):
+            if _kind(inner) in SIGNAL_KINDS:
+                names.add(inner.identifier.valueText)
+
+        if _kind(node) in SIGNAL_KINDS:
+            names.add(node.identifier.valueText)
+        node.visit(collect)
+        return names
+
+    def survey():
+        """
+        Find the signals a substitute must not be, by module.
+
+        :return: The names driven combinationally, and the names that are a
+                 clock or a reset.
+        """
+        driven: dict[str | None, set[str]] = {}
+        edges: dict[str | None, set[str]] = {}
+
+        def look(node):
+            kind = _kind(node)
+            if not kind:
+                return
+            module = _enclosing_module(node)
+
+            if kind in SIGN_KINDS:
+                # An assignment on a clock edge makes a register. Anywhere
+                # else it is logic, or might as well be.
+                if clocked_block(node) is None:
+                    driven.setdefault(module, set()).update(names_in(node.left))
+            elif kind in UNCASTABLE_CONTEXTS:
+                # Which of an instance's ports are outputs is not known here.
+                driven.setdefault(module, set()).update(names_in(node))
+            elif kind == "Declarator" and node.initializer is not None:
+                driven.setdefault(module, set()).add(node.name.valueText)
+            elif kind == "TimingControlStatement":
+                control = getattr(node, "timingControl", None)
+                if control is not None:
+                    span = control.sourceRange
+                    words = re.findall(r"\w+", src[span.start.offset : span.end.offset])
+                    edges.setdefault(module, set()).update(words)
+
+        tree.root.visit(look)
+        return driven, edges
+
+    driven, edges = survey() if SIGNAL in types else ({}, {})
+
+    def signal_site(node):
+        if not in_file(node):
+            return None
+
+        # The member of a struct or the name inside a scope, s.a, and the key
+        # of an assignment pattern, '{a: x}, name something other than the
+        # module's signal of that name.
+        above = node.parent
+        if _kind(above) == "ScopedName" and above.left is not node:
+            return None
+        if _kind(above) == "AssignmentPatternItem" and above.key is node:
+            return None
+
+        module = _enclosing_module(node)
+        name = node.identifier.valueText
+        shape = declared.get((module, name))
+        if shape is None or name in edges.get(module, ()):
+            return None
+
+        # A name can be used from where it is declared to the end of the
+        # scope it is declared in, and in the scopes inside that one.
+        token = node.identifier.range
+        scopes = []
+        outer = node.parent
+        while outer is not None:
+            scopes.append(outer)
+            outer = outer.parent
+
+        def visible(like) -> bool:
+            return like["offset"] < token.start.offset and any(
+                like["scope"] is scope for scope in scopes
+            )
+
+        if not visible(shape):
+            return None
+
+        # Somewhere the signal is read, and read as a value: not a dimension
+        # or a parameter, not a sensitivity list, and not anywhere it is driven
+        # from - an assignment target, or a port that may be an output.
+        target = None
+        child, parent = node, node.parent
+        while parent is not None:
+            kind = _kind(parent)
+            if kind in SKIP_CONTEXTS | UNCASTABLE_CONTEXTS or "Event" in kind:
+                return None
+            if kind in SIGN_KINDS:
+                if parent.left is child:
+                    return None
+                target = target or names_in(parent.left)
+            child, parent = parent, parent.parent
+
+        # In a clocked block anything may be read. Outside one, reading a
+        # signal that logic drives can close a combinational loop.
+        clocked = clocked_block(node) is not None
+
+        def allowed(other, like):
+            if like is None or other == name or like["like"] != shape["like"]:
+                return False
+            if not visible(like):
+                return False
+            if other in edges.get(module, ()) or other in (target or ()):
+                return False
+            # An input is driven from outside the module, whatever it is
+            # connected to inside it.
+            if clocked or like["direction"] == "input":
+                return True
+            return other not in driven.get(module, ()) and like["direction"] != "output"
+
+        candidates = [
+            (abs(like["order"] - shape["order"]), like["order"], other)
+            for (owner, other), like in declared.items()
+            if owner == module and allowed(other, like)
+        ]
+        if not candidates:
+            return None
+        substitute = min(candidates)[2]
+
+        start, end = token.start.offset, token.end.offset
+
+        # Reported in the expression it is read in, which says where the wrong
+        # signal ended up.
+        shown = node.parent
+        while shown is not None and not _kind(shown).endswith(("Expression", "SelectName")):
+            shown = shown.parent
+        if shown is None or not in_file(shown):
+            shown = node
+        around = shown.sourceRange.start.offset
+        original = src[around : shown.sourceRange.end.offset]
+        mutated = original[: start - around] + substitute + original[end - around :]
+
+        return {
+            "type": SIGNAL,
+            "line": _line_of(src, start),
+            "start": start,
+            "end": end,
+            "op_start": start,
+            "op_end": end,
+            "operator": name,
+            "mutated_operator": substitute,
+            "original": " ".join(original.split()),
+            "mutated": " ".join(mutated.split()),
+            "_edits": [(start, end, substitute)],
+        }
+
     def visit(node):
         kind = _kind(node)
 
@@ -1096,13 +2458,26 @@ def find_sites(path: str, types: list[str]) -> tuple[str, list[dict]]:
             found.append(assignment_site(node, BLOCKING, "="))
         if kind == NONBLOCKING_KIND and NONBLOCKING in types:
             found.append(assignment_site(node, NONBLOCKING, "<="))
+        if kind in CONSTANT_KINDS and CONSTANT in types:
+            found.append(constant_site(node))
+        if kind == CASE_KIND and CASE in types:
+            found.extend(case_sites(node))
+        if kind == CONCAT_KIND and CONCAT in types:
+            found.extend(concat_sites(node))
+        if kind in SIGNAL_KINDS and SIGNAL in types:
+            found.append(signal_site(node))
         if kind in wanted and not SKIP_CONTEXTS & set(_ancestors(node)):
-            found.append(operator_site(node, kind))
+            for group, new_op in wanted[kind]:
+                found.append(operator_site(node, kind, group, new_op))
 
         for site in found:
             if site is None:
                 continue
-            site.update({"kind": kind, "module": _enclosing_module(node), "file": path})
+            # A site may name its own kind, where one syntax node gives rise to
+            # defects of more than one sort and each should have its turn.
+            site.update(
+                {"kind": site.get("kind", kind), "module": _enclosing_module(node), "file": path}
+            )
             sites.append(site)
 
     tree.root.visit(visit)
@@ -1892,11 +3267,12 @@ def report_sites(sites: list[dict]) -> None:
     where = {s["id"]: f"{Path(s['file']).name}:{s['line']}" for s in sites}
     place = max(len(w) for w in where.values())
     width = max(len(s["original"]) for s in sites)
+    group = max([len(s["type"]) for s in sites] + [8])
 
     for site in sites:
         print(
             f"  {site['id']:>3}  {where[site['id']]:<{place}} "
-            f"{site['type']:<8} {site['original']:<{width}}  ->  {site['mutated']}"
+            f"{site['type']:<{group}} {site['original']:<{width}}  ->  {site['mutated']}"
         )
     print(f"\n{len(sites)} mutation(s)")
 
@@ -2095,6 +3471,8 @@ def main():
             for kind, (old, new) in ops.items():
                 arrow = f"{old} -> {new}" if new else f"{old} -> (removed)"
                 print(f"  {arrow:<18} {kind}")
+            for line in TYPO_NOTES.get(group, ()):
+                print(f"    {line}")
         print(f"{PIPELINE}:")
         print(f"  {'<= (+1 cycle)':<18} {PIPELINE_KIND}")
         print("    A registered signal gains an extra pipeline stage, so it")
@@ -2144,6 +3522,34 @@ def main():
         print("    declarations with literal bounds only, and only where every")
         print("    reference can carry a cast - a bit select cannot, and nor")
         print("    can a port connection or a concatenation being assigned to.")
+        print(f"{CONSTANT}:")
+        print("  8'd3 -> 8'd4       integer literals")
+        print("    An integer literal is changed by one: '0 becomes '1, 1'b0")
+        print("    becomes 1'b1, a sized number goes up by one or down where")
+        print("    that would not fit, an unsized one goes down by one or from")
+        print("    zero to one. Reset values, thresholds, increments and")
+        print("    tie-offs. Dimensions, ranges, parameters, bit selects,")
+        print("    replication counts, loop bounds and case labels are left.")
+        print(f"{CASE}:")
+        print(f"  {'case item':<18} {CASE_KIND}")
+        print("    The bodies of two neighbouring case items are exchanged, and")
+        print("    an item is dropped so that its label takes the default. An")
+        print("    item is only dropped where the case has a default.")
+        print("    In casez, casex and case inside, one wildcard digit of a")
+        print("    label is pinned, 4'b1??0 to 4'b10?0, so the item matches")
+        print("    less than it should. Again only where there is a default.")
+        print(f"{CONCAT}:")
+        print(f"  {'{a, b} -> {b, a}':<18} {CONCAT_KIND}")
+        print("    Two neighbouring elements of a concatenation are exchanged.")
+        print("    The width of the whole is unchanged.")
+        print(f"{SIGNAL}:")
+        print(f"  {'a_data -> b_data':<18} {'/'.join(sorted(SIGNAL_KINDS))}")
+        print("    A signal is read in place of another: the copy and paste bug.")
+        print("    Each reference gets one substitute, the signal of the same")
+        print("    declared type and dimensions declared nearest to it. Outside")
+        print("    a clocked block the substitute is an input or a register, so")
+        print("    that no combinational loop is made. Clocks and resets are")
+        print("    left alone, and so is anything that is driven, not read.")
         print(f"{SIGN}:")
         print(f"  {'x = -(x)':<18} {'/'.join(sorted(SIGN_KINDS))}")
         print("    The value assigned to a signed variable is negated. Only")

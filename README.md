@@ -58,6 +58,13 @@ Classes are selected with `--types`, and `avl-mutation-testing --list-types` pri
 | `logical` | Swaps a logical operator | `a && b` → `a \|\| b` |
 | `shift` | Swaps a shift direction | `a << 1` → `a >> 1` |
 | `unary` | Removes a unary operator | `~a` → `a` |
+| `logical_bitwise` | Writes a logical operator as its bitwise twin, where the two can differ | `a && b` → `a & b` |
+| `bitwise_logical` | Writes a bitwise operator as its logical twin, where the two can differ | `a & b` → `a && b` |
+| `typo` | Writes an operator as the one a character away | `a >>> 2` → `a >> 2`, `a ^ b` → `a ~^ b` |
+| `constant` | Gets an integer literal wrong by one | `'0` → `'1`, `8'd3` → `8'd4` |
+| `case` | Swaps the bodies of two neighbouring case items, drops an item so its label takes the default, and pins a wildcard digit of a `casez` label so the item matches less | `2'd1: y = b;` → dropped, `4'b1??0:` → `4'b10?0:` |
+| `concat` | Swaps two neighbouring elements of a concatenation | `{hi, lo}` → `{lo, hi}` |
+| `signal` | Reads the wrong signal: each reference swapped for the nearest declared signal of the same type and dimensions | `y <= a_data;` → `y <= b_data;` |
 | `operand` | Reverses a non-commutative operator's operands | `a - b` → `b - a` |
 | `condition` | Holds a branch open, holds it shut, and nudges the comparisons it is built from | `if (en)` → `if (1'b1)`, `if (1'b0)` |
 | `statement` | Drops a registered assignment, so the register holds | `y <= d;` → `;` |
@@ -87,7 +94,7 @@ Some defects cannot change behaviour — flipping the `+` in `a + 0` to a `-` is
 | [CocoTB](https://docs.cocotb.org/en/stable/) | Runs the testbench against each mutant |
 | [Verilator](https://www.veripool.org/verilator/) | Default simulator for the examples |
 
-Nineteen worked examples live under [examples/mutation_testing](examples/mutation_testing), one per mutation class plus a hierarchical ALU, a synchronous FIFO, and a design with a provably equivalent mutant. See [its README](examples/mutation_testing/README.md) for the full walkthrough, and [the documentation](doc/source/mutation_testing/mutation_testing.rst) for the complete option reference.
+Twenty-six worked examples live under [examples/mutation_testing](examples/mutation_testing), one per mutation class plus a hierarchical ALU, a synchronous FIFO, and a design with a provably equivalent mutant. See [its README](examples/mutation_testing/README.md) for the full walkthrough, and [the documentation](doc/source/mutation_testing/mutation_testing.rst) for the complete option reference.
 
 ---
 

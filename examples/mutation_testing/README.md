@@ -27,7 +27,7 @@ Mutation testing regression
   equivalent       SKIP  needs yosys
   ...
 ---------------------------------------------------------------
-  18/18 passed, 1 skipped
+  25/25 passed, 1 skipped
 ```
 
 `-j` runs that many examples at once. The campaign inside any one of them stays
@@ -129,7 +129,10 @@ mutants/2/alu_arith.sv    y = a - b;     mutant 2
 ```
 
 Six classes are a single swapped operator — `arith`, `bitwise`, `compare`,
-`logical`, `shift` and `unary`. The other ten rewrite something larger.
+`logical`, `shift` and `unary`. Three are an operator written as the one a
+character away — `logical_bitwise`, `bitwise_logical` and `typo`, described
+under [Typing slips](#typing-slips). The other fourteen rewrite something
+larger.
 
 `pipeline` gives a registered signal an extra stage, so the signal arrives a
 cycle late.
@@ -302,8 +305,235 @@ depends on simulation scheduling rather than on logic alone, so a mutant could
 in principle behave differently under another simulator. Everything here is
 checked against Verilator.
 
+### Typing slips
+
+Three classes are the slip of a finger rather than the wrong choice of operator:
+one character too many, or one too few.
+
+```systemverilog
+a && b    becomes   a & b       logical_bitwise, with || to | and ! to ~
+a & b     becomes   a && b      bitwise_logical, with | to || and ~ to !
+a >>> 2   becomes   a >> 2      typo, with >> to >>>, ^ to ~^ and ~^ to ^
+```
+
+What sets them apart from the operator swaps is that **most of their sites are
+no defect at all**. A logical operator and its bitwise twin agree whenever both
+operands are a single bit, and in RTL that lints clean that is nearly always.
+Offer every `&&` in a design as a site and almost every mutant is equivalent —
+no testbench can catch it, and without yosys each one is reported as a hole in
+the verification. So a site is only offered where the slip can be seen, which
+is one of two places.
+
+**On a vector.** `a && b` asks whether both are non-zero; `a & b` asks whether
+they have a bit in common, which `8'h0F` and `8'hF0` do not. `!a` is true only
+for zero; `~a` is non-zero for everything but all-ones.
+
+**Through precedence.** `&` binds tighter than `|`, and both bind tighter than
+`&&` and `||`. On single bits the operators agree but the grouping does not:
+
+```systemverilog
+a[7] || b[7] && a[0]     is   a[7] || (b[7] && a[0])
+a[7] |  b[7] && a[0]     is   (a[7] | b[7]) && a[0]      differs: offered
+a[7] || b[7] &  a[0]     is   a[7] || (b[7] & a[0])      the same: not offered
+```
+
+Whether the operands regroup is not worked out from a precedence table. The
+mutated expression is parsed again and the operator's operands are compared
+with the ones it had.
+
+One more case is dropped: `a || b` and `a | b` are true for exactly the same
+inputs, so wherever the result is only tested for being non-zero — a branch
+decision, the operand of another logical operator, a comparison against zero —
+that pair is not a site, whatever the widths.
+
+Written the logical way round the slip is a plain splice of the operator.
+Written the bitwise way round on a vector it cannot be. `a && b` is one bit
+where `a & b` was eight, so every expression it takes part in is suddenly the
+wrong width, and Verilator also reports a logical operator on a vector — the
+mutant would fail to *build*, and be scored as detected without a testbench
+having noticed anything. So, as `width` does, the mutant keeps the widths
+around the defect as they were:
+
+```systemverilog
+a & b    becomes   $bits(a & b)'(|(a) && |(b))
+~a       becomes   $bits(a)'(!(|(a)))
+```
+
+The value is what the slip computes — each operand reduced to the truth value
+`&&` would have taken of it — and the cast is the zero extension the language
+would have applied anyway, spelled out. The report and the marker comment still
+name the slip itself, `a & b -> a && b`.
+
+The slip takes its operands as the language would hand them over, not as the
+golden expression grouped them. `a && b | c` is `a && (b | c)`, so that is what
+the mutant computes, and the cast goes round all of it:
+
+```systemverilog
+a & b | c    becomes   $bits(a & b | c)'(|(a) && |(b | c))
+```
+
+One bit is not always one bit. An operand is widened to the expression it sits
+in before its operator is applied, so assigned to an eight bit `y`, `~en`
+inverts all eight bits and `!en` only the one. `!` and `~` on a single bit are
+therefore only dropped where nothing around them widens it: in a branch
+decision, a concatenation, or beside other single bits on the way to a single
+bit target.
+
+A single bit is recognised from the file: a comparison, a logical expression, a
+reduction, a `1'b` literal, a signal declared without a range, or a vector with
+every dimension indexed. A port that takes its type from the one before it, as
+`b` does in `input logic [7:0] a, b`, is read as that type. Anything else — a struct member, a parameter, a
+function call — is not known to be a single bit and is offered, leaving the
+equivalence check to decide.
+
+`typo` is the rest of the operators that sit a character from a neighbour:
+
+| Slip | Offered |
+| --- | --- |
+| `>>>` to `>>`, `>>` to `>>>` | Where the left operand is signed, and is still signed once the expression around it has had its say. Nowhere else do the two differ. |
+| `^` to `~^`, `~^` to `^` | Everywhere. `^~` is recognised as well. |
+
+The qualification on the shifts matters. In `(s >>> 2) ^ u` the unsigned `u`
+makes the whole expression unsigned, `s` included, so the `>>>` is already a
+logical shift and swapping it changes nothing. `s >>> 2` assigned on its own, or
+standing in a concatenation, keeps its sign and is a site.
+
+Three slips of the same kind are deliberately not offered. `<<<` and `<<` are
+the same operator. `==` and `===` differ only on X and Z, which a two-state
+simulator and the equivalence check both cannot see. `**` to `*` can change the
+width of the result, so the mutant may fail to build rather than misbehave. The
+slip between `=` and `<=` is what `blocking` and `nonblocking` are for.
+
+### Constants, case items and concatenations
+
+`constant` gets an integer literal wrong by the least it can be wrong:
+
+```systemverilog
+'0        becomes   '1            1'b0      becomes   1'b1
+8'd3      becomes   8'd4          cnt + 1   becomes   cnt + 0
+```
+
+That is a reset value, a threshold, an increment or a tie-off that is not what
+the specification said. A sized literal goes up by one, or down where going up
+would not fit in its width. An unsized one goes down by one, or from zero to
+one, so the mutant is never a number its context is too narrow for — which
+would be a width warning, and a mutant that fails to build. A literal holding
+an X or a Z is left alone.
+
+A literal is also left alone wherever changing it changes the structure of the
+design rather than a value in it: a dimension, a part select, a parameter, a
+bit select, a replication count, a loop bound, a generate condition, a delay,
+an argument of a system task. A case label is left to `case`.
+
+Reset values are sites, on purpose. They are the constants a testbench is
+least likely to look at, and the `constant` example shows it: two of its four
+mutations change what a register resets to, and both survive until the monitor
+checks the outputs while reset is asserted.
+
+`case` works on the items of a case statement:
+
+```systemverilog
+2'd0: y = a;                2'd0: y = b;
+2'd1: y = b;     becomes    2'd1: y = a;         two neighbours swapped
+
+2'd1: y = b;     becomes                         dropped, so that 2'd1
+default: y = '0;            default: y = '0;     takes the default
+```
+
+That is a decoder or a state machine with two entries crossed, or with one
+missing. `condition` only reaches `if` and `?:`, so without this class a design
+whose control is all case statements has nothing mutated in it.
+
+Each pair of neighbouring items gives one swap, and each item one drop. Two
+items with the same body are not swapped, an item that already does what the
+default does is not dropped, and nothing is dropped from a case with no
+default: there the mutant would be a latch or an unassigned variable rather
+than a wrong decode. Labels are never exchanged — swapping two bodies is the
+same defect as swapping two labels, and cannot produce a duplicate.
+
+A label with wildcards is narrowed, in `casez`, `casex` and `case inside`:
+
+```systemverilog
+4'b1??0: y = b;     becomes    4'b10?0: y = b;     one wildcard digit pinned
+```
+
+That is a decode that matches less than it should, and only stimulus that
+reaches the encodings left out can show it. Each wildcard digit of a literal
+label gives one mutation, again only where there is a default to catch what
+the item gives up. The digit is pinned to `0`, or to `1` where an earlier item
+already takes the encodings `0` would give up — in a priority decode of
+`4'b???1` then `4'b??1?`, the last digit of the second label can be pinned to
+neither and is not a site. A label is never widened, which can make two items
+overlap, and `case`, `casez`, `casex`, `unique` and `priority` are never
+exchanged for one another: those mutants are equivalent, are rejected by lint,
+or change only a simulation check that a scoreboard cannot see.
+
+`concat` swaps two neighbouring elements of a concatenation:
+
+```systemverilog
+{hi, lo}   becomes   {lo, hi}
+```
+
+A field, a byte or a padding bit on the wrong side. The width of the whole is
+unchanged, so the mutant builds whatever the widths of the two. A
+concatenation of n elements gives n − 1 mutations; a pair that is the same
+thing twice, or two zeros, is skipped. A concatenation on the left of an
+assignment is a site like any other.
+
+### The wrong signal
+
+`signal` reads one signal where another was meant:
+
+```systemverilog
+y <= a_data;   becomes   y <= b_data;
+```
+
+This is the copy and paste bug — a block duplicated for a second channel with
+one name left unchanged — and no operator swap reaches it.
+
+Swapping every reference for every other signal would be far more mutants than
+anybody wants, so each reference gets **exactly one substitute**: the signal
+declared with the same type and dimensions that is declared nearest to it, the
+earlier of two equally near. Nearest because that is the one a person would
+have confused it with; `a_data` and `b_data` sit side by side. `logic`, `bit`,
+`reg` and a bare range are one family, so a `wire [7:0]` can stand in for a
+`logic [7:0]`; anything else — a struct, a typedef, an `int` — is only like
+another signal declared with the very same type. A reference with nothing like
+it has no substitute and is not a site.
+
+The mutant has to remain a design that builds, which limits what the substitute
+may be:
+
+| Where the signal is read | What may be read instead |
+| --- | --- |
+| In a clocked block | Any signal like it |
+| Anywhere else | An input port, or a register. Never something driven by logic: reading that where it was not read before can close a combinational loop, which a simulator refuses. |
+
+The substitute also has to be visible where it is read: declared above the
+reference, in the module or in a generate block, a begin-end block or a
+function the reference sits inside. A signal declared within some other
+generate block is out of reach. And the `a` of `s.a` or of `'{a: x}` names a
+struct member, not the module's signal `a`, so it is not a site.
+
+Clocks and resets are neither swapped nor swapped in — a register clocked or
+reset by a data signal is a malformed design, not a wrong one. A signal is not
+swapped for the target of the assignment it is read in, which would be a
+register holding and is what `statement` is for. And a reference that is driven
+rather than read is not a site: an assignment target, or a port connection,
+since which of an instance's ports are outputs cannot be told from one file.
+
+Shapes are read from the file, as everywhere else here. Two signals declared
+`logic [W-1:0]` are alike; one declared `logic [W-1:0]` and one `logic [7:0]`
+are not, whatever `W` is.
+
+### More than one defect
+
 One declaration can carry more than one defect. `logic [7:0] lut [0:3]` has a
 packed dimension and an unpacked one, and they are separate mutants.
+
+One operator can too. `a && b` is a site for `logical`, which makes it `||`, and
+for `logical_bitwise`, which makes it `&`, and since those are different bugs
+asking for both classes generates both.
 
 One statement can too. A nonblocking assignment to a signed register is a
 candidate for both `sign` and `pipeline`, and since those are different bugs
@@ -466,7 +696,9 @@ MUTATION_COUNT := 3
 `avl-mutation-testing --list-types` lists the available classes: `arith`,
 `bitwise`, `compare`, `logical`, `shift`, `unary`, `pipeline`, `sign`,
 `array_packed`, `array_unpacked`, `width`, `condition`, `statement`, `operand`,
-`blocking` and `nonblocking`. To see the sites without generating anything:
+`blocking`, `nonblocking`, `logical_bitwise`, `bitwise_logical`, `typo`,
+`constant`, `case`, `concat` and `signal`. To see the sites without generating
+anything:
 
 ```sh
 avl-mutation-testing --source rtl/example_hdl.sv --types arith --list
@@ -489,7 +721,7 @@ Add `--seed` to sample randomly instead, reproducibly.
 
 ## The examples
 
-Sixteen of them are synthetic, one per mutation class. Each is a tiny DUT
+Twenty-three of them are synthetic, one per mutation class. Each is a tiny DUT
 holding sites of that class and nothing else, with a testbench small enough to
 read in one sitting, so a class can be seen on its own:
 
@@ -511,12 +743,19 @@ read in one sitting, so a class can be seen on its own:
 | `array_unpacked` | `logic [7:0] lut [0:3]` | the unpacked range turned around, reordering the entries |
 | `width` | `logic [8:0] total = a + b` | `total` narrowed to `[7:0]`, losing the carry |
 | `condition` | six comparisons, three as `if` predicates and three as `?:` | each held open, held shut, and nudged to its neighbouring comparison — 18 in all |
+| `logical_bitwise` | `if (a && b)`, `if (!b)`, `a[7] \|\| b[7] && a[0]` | the `&&` and the `!` on vectors, and the `\|\|` that regroups as `\|` |
+| `bitwise_logical` | `a[7] & b[7] \| a[0]`, `(a & b) \| ~a` | the `&` that regroups as `&&`, and the `&`, `\|` and `~` on vectors |
+| `typo` | signed `level >>> 2` and `trend >> 1`, `a[0] ~^ b[0]`, `drop ^ fold` | each right shift made the other, the xnor made an xor and the xor an xnor |
+| `constant` | reset to `1'b0` and `'0`, then `y <= {1'b0, a} + 9'd3` | both reset values, the padding bit and the offset, each wrong by one |
+| `case` | `unique case (a[1:0])` of three items and a default, and `unique casez (a[7:4])` with the label `4'b1?0?` | the two pairs of neighbours swapped, each of the four items dropped, and each of the two wildcard digits pinned |
+| `concat` | `y <= {1'b0, a[3:0], b[3:0]}` | the padding bit swapped with the nibble beside it, and the two nibbles with each other |
+| `signal` | `lo = a & b; hi = a \| b; y <= hi - lo` | each read of `a` made `b` and of `b` made `a`, and `hi` and `lo` likewise |
 
-All sixteen share one interface — `clk`, `rst_n`, `valid_in`, `a`, `b` in and
+All twenty-three share one interface — `clk`, `rst_n`, `valid_in`, `a`, `b` in and
 `valid_out`, `y` out — so the testbenches are identical apart from the reference
 `model()`, and any one of them reads against the others.
 
-Four need stimulus shaped for the class, which is the point of those classes:
+Five need something shaped for the class, which is the point of those classes:
 
 * `compare` — `<` and `<=` differ **only** when `a == b`. Uniform random bytes
   hit that less than once in 200 items on average, so the mutant would survive
@@ -530,9 +769,31 @@ Four need stimulus shaped for the class, which is the point of those classes:
 * `blocking` — a valid path that is high every cycle cannot show a defect that
   slides `valid_out` by one, so the sequence leaves an idle cycle between items.
 
-The other twelve are exposed by uniform random stimulus. All sixteen score
+* `constant` — needs a check rather than stimulus. Two of its mutations are
+  reset values, which no item passing through the scoreboard can expose, so
+  the monitor looks at `valid_out` and `y` while reset is asserted. Take that
+  check out and both survive.
+
+The other eighteen are exposed by uniform random stimulus. All twenty-three score
 100%, and yosys proves every one of their mutations differs from its golden
 design.
+
+`logical_bitwise` and `bitwise_logical` each hold one site that is **not**
+offered, on purpose: the `&&` of `a[7] || b[7] && a[0]` and the `|` of
+`a[7] & b[7] | a[0]`. Both are on single bits and neither regroups, so the slip
+changes nothing. `--list` shows three and four sites, not four and five.
+
+`logical_bitwise` is the one example that turns a simulator warning off, in its
+`mutation.mk`:
+
+```make
+COMPILE_ARGS += -Wno-WIDTHTRUNC
+```
+
+Its RTL tests vectors for being non-zero with `&&` and `!`, which is exactly
+where the slip does its damage and which every simulator accepts. Verilator
+alone reports a logical operator on a vector as a width warning and stops on
+warnings, so that one is waived, for the golden design and the mutants alike.
 
 The remaining three examples are less synthetic:
 

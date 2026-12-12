@@ -172,6 +172,28 @@ Mutation Classes
      - Swaps ``<<`` and ``>>``.
    * - ``unary``
      - Removes a logical ``!`` or bitwise ``~`` operator.
+   * - ``logical_bitwise``
+     - Writes ``&&`` as ``&``, ``||`` as ``|`` and ``!`` as ``~``, where the
+       two can differ: on a vector, or where the swap regroups the expression.
+   * - ``bitwise_logical``
+     - Writes ``&`` as ``&&``, ``|`` as ``||`` and ``~`` as ``!``, under the
+       same conditions. On a vector the result is cast back to the width the
+       expression had.
+   * - ``typo``
+     - Swaps ``>>>`` and ``>>`` where the left operand is signed, and ``^``
+       and ``~^``.
+   * - ``constant``
+     - Changes an integer literal by one: ``'0`` to ``'1``, ``1'b0`` to
+       ``1'b1``, ``8'd3`` to ``8'd4``. Reset values are included.
+   * - ``case``
+     - Exchanges the bodies of two neighbouring case items, removes an
+       item so that its label takes the default, and pins one wildcard digit
+       of a label so that the item matches fewer encodings.
+   * - ``concat``
+     - Exchanges two neighbouring elements of a concatenation.
+   * - ``signal``
+     - Replaces a reference to a signal with a reference to another signal of
+       the same declared type and dimensions. Each reference has one substitute.
    * - ``pipeline``
      - Adds one cycle of delay to a nonblocking assignment to a whole signal.
        Constant assignments and indexed targets are excluded.
@@ -206,6 +228,113 @@ expressions are excluded from operator mutations. Signedness supplied through
 a typedef or parameterised type is not resolved. Width mutations are limited to
 single internal declarations with literal bounds, at least two bits, no bit or
 part selects, and no assignment that reads its own target.
+
+For ``constant``, a sized literal is increased by one, or decreased where the
+increased value would not fit its width. An unsized literal is decreased by one,
+or changed from zero to one, so that the mutant never exceeds the width of its
+context. Literals containing X or Z are not mutated. Literals that define
+structure rather than a value are excluded: dimensions, part selects,
+parameters, bit selects, replication counts, loop bounds, generate conditions,
+delays, system task arguments and case labels.
+
+.. note::
+
+   A mutated reset value is visible only while reset is asserted. A testbench
+   that does not check its outputs during reset reports these mutants as
+   survivors. The ``constant`` example checks them in its monitor.
+
+For ``case``, each pair of neighbouring items produces one mutant with their
+bodies exchanged, and each item produces one mutant with the item removed.
+Items with identical bodies are not exchanged. An item is removed only where the
+case statement has a default, and only where its body differs from the default.
+
+In ``casez``, ``casex`` and ``case inside``, each wildcard digit of a literal
+label produces one mutant with that digit pinned: ``4'b1??0`` becomes
+``4'b10?0``. The encodings the item no longer matches take a later item or the
+default, so this too requires a default. The digit is pinned to ``0``, or to
+``1`` where ``0`` would leave the decode unchanged because an earlier item
+already takes the encodings concerned. A digit is skipped where neither value
+changes the decode. Labels are never widened, as that can make two items
+overlap, and the case keyword and its ``unique`` or ``priority`` qualifier are
+never changed. No other label is rewritten.
+
+For ``concat``, a concatenation of *n* elements produces up to *n* - 1 mutants.
+A pair of identical elements, or of two zero literals, is skipped. The total
+width is unchanged, so the mutant builds for any element widths.
+
+For ``signal``, the substitute is the signal declared nearest to the original
+among those declared with the same type, packed and unpacked dimensions and
+signedness, the earlier one where two are equally near. ``logic``, ``bit``,
+``reg`` and implicit net types are treated as one type. Dimensions are compared
+as written, so ``[W-1:0]`` and ``[7:0]`` are different. A reference with no
+such signal is not mutated. The following restrictions keep the mutant
+buildable:
+
+* Outside an edge-triggered block, the substitute is an input port or a signal
+  assigned only in edge-triggered blocks. A combinationally driven signal could
+  create a combinational loop.
+* Signals named in an event control, such as clocks and resets, are neither
+  replaced nor used as substitutes.
+* The substitute is never the target of the assignment containing the
+  reference.
+* Assignment targets and instance port connections are not mutated.
+* The substitute is declared before the reference, in the module or in a
+  generate block, begin-end block or function that encloses the reference. A
+  signal declared inside another scope is not visible and is not used.
+* The member in ``s.a`` and the key in ``'{a: x}`` are not signal references
+  and are not mutated.
+
+The ``logical_bitwise``, ``bitwise_logical`` and ``typo`` classes model an
+operator typed as the one a character away. A logical operator and its bitwise
+counterpart give the same result on single-bit operands, so these sites are
+filtered to those where the mutation can change the design:
+
+* At least one operand is not known to be a single bit. A comparison, a
+  logical expression, a reduction, a ``1'b`` literal, a signal declared without
+  a range and a fully indexed vector are recognised as single bits.
+* The operands are single bits but the swap changes how the expression groups,
+  because ``&`` and ``|`` bind more tightly than ``&&`` and ``||``. For example,
+  ``p || q && r`` becomes ``p | q && r``, which is ``(p | q) && r``. The mutated
+  expression is parsed again to establish this.
+
+``||`` and ``|`` are not exchanged where the result is only tested for being
+non-zero, such as a branch condition or a comparison with zero, because the two
+are then equivalent for any operand width.
+
+For ``bitwise_logical`` on a vector, replacing only the operator would change
+the width of the expression and the mutant would fail to build. The mutant
+instead keeps the original width and computes the value of the logical operator:
+
+.. code-block:: systemverilog
+
+    a & b    ->    $bits(a & b)'(|(a) && |(b))
+    ~a       ->    $bits(a)'(!(|(a)))
+
+The report and the ``AVL MUTATION`` comment describe the mutation as
+``a & b -> a && b``. Where the swap changes the grouping, the mutant computes
+the regrouped expression: ``a & b | c`` becomes
+``$bits(a & b | c)'(|(a) && |(b | c))``, because ``a && b | c`` is
+``a && (b | c)``.
+
+``!`` and ``~`` on a single-bit operand are exchanged only where the
+surrounding expression is wider than one bit, for example ``~en`` assigned to a
+vector. There the operand is extended before ``~`` is applied, so the two
+operators give different results.
+
+For ``typo``, a right shift is offered only where its left operand is signed and
+no unsigned operand in the surrounding expression makes it unsigned. ``<<<`` and
+``<<`` are identical, ``==`` and ``===`` differ only for X and Z values, and
+replacing ``**`` with ``*`` can change the result width, so these are not mutated.
+
+One operator can belong to more than one class. Requesting ``logical`` and
+``logical_bitwise`` together produces two mutants from ``a && b``.
+
+.. note::
+
+   Verilator reports a logical operator applied to a vector, such as
+   ``if (a && b)``, as a ``WIDTHTRUNC`` warning. A design written this way needs
+   that warning disabled to build under Verilator, for the golden design and the
+   mutants alike. The ``logical_bitwise`` example does so in its ``mutation.mk``.
 
 The ``blocking`` and ``nonblocking`` classes require an edge-triggered block
 and a later read of the target within the same enclosing block. Their effects
