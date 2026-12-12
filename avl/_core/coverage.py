@@ -60,6 +60,9 @@ class Coverage:
 
         :param cg: The covergroup to add
         """
+        # The exit handler builds its report with pandas, which cannot be imported once the
+        # interpreter is shutting down - so load it while there is coverage to export.
+        pd._resolve_()
         self._cg_.append(cg)
 
     def remove_covergroup(self, cg: Covergroup) -> None:

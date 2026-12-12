@@ -32,6 +32,23 @@ Apheleia Verification Library Documentation
    benchmarks/benchmarks
    modules/all_modules
 
+Industry Support
+================
+
+.. image:: /images/cadence_logo.png
+   :width: 140px
+   :align: left
+   :alt: Cadence logo
+
+|
+
+*"AVL works with Cadence verification tools and Cadence is very happy
+to support all our customers who want to innovate in verification"*
+
+.. raw:: html
+
+   <div style="clear: both"></div>
+
 Additional Libraries / UVCs
 ===========================
 

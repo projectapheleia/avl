@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+ - Covergroup(): `get_bins()` returned `(covered, total)` where its documentation, and `Coverpoint.get_bins()`, give `(total, covered)`. The two counts from each coverpoint were unpacked the wrong way round before being summed. `get_coverage()` read them in the documented order, so it divided total by covered - over 100% for a partly covered group. Both now agree with the documentation.
+ - Coverage(): `coverage.json` was not written unless the testbench had built a coverage report of its own before exit. Since v1.1.0 pandas is loaded on first use, and for such a testbench first use was the exit handler - by which point the interpreter is shutting down and the import fails with `can't register atexit after shutdown`. pandas is now loaded when the first covergroup is created, so a testbench without coverage still does not pay for it.
+ - Memory(): importing a `vhex` file dropped the first two digits of any line whose data began with the hex digits `0b`, as the `0b` radix prefix was stripped whatever the format. Only the prefix belonging to the format is removed now - `0x` for `vhex`, `0b` for `vbin` - in either case, and tabs between digits are ignored as spaces already were.
+
+### Changed
+ - README and documentation: added an Industry Support section to the README and the documentation front page, carrying the Cadence logo and Cadence's statement of support for AVL with its verification tools.
+
 ## [v1.2.0] - 2026-09-19
 
 ### Added

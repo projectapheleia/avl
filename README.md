@@ -11,6 +11,21 @@ AVL is built on the [CocoTB](https://docs.cocotb.org/en/stable/) framework, but 
 [UVM](https://accellera.org/community/uvm) in a more engineer friendly and efficient way.
 
 
+## 🤝 Industry Support
+
+<table>
+  <tr>
+    <td width="160" align="center">
+      <img src="doc/source/images/cadence_logo.png" alt="Cadence logo" width="140">
+    </td>
+    <td>
+      <em>"AVL works with Cadence verification tools and Cadence is very happy to support all our customers who want to innovate in verification"</em>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## CocoTB 2.0
 
 AVL now supports CocoTB2.0 https://docs.cocotb.org/en/development/upgrade-2.0.html. This was introduced in v0.3.0.

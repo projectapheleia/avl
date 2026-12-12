@@ -503,8 +503,11 @@ class Memory(Object):
                         continue
 
                     # Tokens separated by whitespace
-                    t = line.replace(" ", "")
-                    if t.startswith('0x') or t.startswith('0b'):
+                    t = "".join(line.split())
+
+                    # Optional radix prefix - only the one belonging to the format, as 0b
+                    # is also a pair of hex digits
+                    if t[:2].lower() == ("0x" if fmt == "vhex" else "0b"):
                         t = t[2:]
 
                     if fmt == "vhex":

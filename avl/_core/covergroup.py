@@ -117,7 +117,7 @@ class Covergroup(Component):
         covered = 0
 
         for cp in self._cps_.values():
-            c, t = cp.get_bins()
+            t, c = cp.get_bins()
             total += t
             covered += c
 
