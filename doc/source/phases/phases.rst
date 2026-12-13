@@ -32,6 +32,9 @@ The default phases are:
 
 - REPORT
 
+In a testbench shared with SystemVerilog UVM the phases can be kept in step with the UVM phases. \
+See :doc:`AVL and UVM in One Testbench </uvm/uvm>`.
+
 avl.PhaseManager
 -----------------
 

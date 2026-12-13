@@ -41,6 +41,7 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
 packages = [{ include = "avl" }]
+include = [{ path = "avl/rtl/*.sv", format = ["sdist", "wheel"] }]
 
 [tool.ruff]
 target-version = "py310"
@@ -67,3 +68,4 @@ max-complexity = 40
 avl-trace-analysis = "avl.tools.trace_analysis:main"
 avl-coverage-analysis = "avl.tools.coverage_analysis:main"
 avl-mutation-testing = "avl.tools.mutation_testing:main"
+avl-get-verilog = "avl.tools.get_verilog:main"

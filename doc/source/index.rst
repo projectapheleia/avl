@@ -22,6 +22,7 @@ Apheleia Verification Library Documentation
    factory/factory
    phases/phases
    methodology/methodology
+   uvm/uvm
    constraints/constraints
    trace/trace
    coverage/coverage

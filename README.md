@@ -119,6 +119,22 @@ Two examples under [examples/vcd_driver](examples/vcd_driver) replay one capture
 
 ---
 
+## 🔗 AVL and UVM in one testbench
+
+AVL components and SystemVerilog UVM components can share a testbench. AVL keeps the phases of the two in step and ends the simulation for both, failing the test if UVM reported an error. It takes one line in the testbench, and one file in the build:
+
+```systemverilog
+avl_uvm avl_uvm();        // in the top level, beside run_test()
+```
+
+```make
+VERILOG_SOURCES += $(UVM_HOME)/src/uvm_pkg.sv $(shell avl-get-verilog) tb/tb.sv
+```
+
+Nothing is called or changed on either side; the cocotb test is an ordinary AVL test. Two examples under [examples/uvm](examples/uvm) run on Verilator with a UVM source tree (`make sim UVM_HOME=...`). See the [guide](doc/source/uvm/uvm.rst) for the phase rules, the complete Verilator Makefile and the limitations.
+
+---
+
 ## 📦 Installation
 
 ### Using `pip`

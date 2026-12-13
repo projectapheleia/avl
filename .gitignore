@@ -43,3 +43,6 @@ ucli.key
 *.ihex
 *.srec
 *.ti-txt
+
+# Personal reports and review records
+users/

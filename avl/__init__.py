@@ -146,6 +146,9 @@ from ._core import (
     Uint64 as Uint64,
 )
 from ._core import (
+    Uvm as Uvm,
+)
+from ._core import (
     Vcd as Vcd,
 )
 from ._core import (

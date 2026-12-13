@@ -39,11 +39,13 @@ All Modules
    avl._core.trace
    avl._core.transaction
    avl._core.uint
+   avl._core.uvm
    avl._core.var
    avl._core.vcd
    avl._core.vcd_driver
    avl._core.visualization
    avl.templates._vanilla
    avl.tools.coverage_analysis
+   avl.tools.get_verilog
    avl.tools.mutation_testing
    avl.tools.trace_analysis

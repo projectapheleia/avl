@@ -14,6 +14,7 @@ from cocotb.triggers import NullTrigger
 from .object import Object
 from .phase import Phase
 from .phase_manager import PhaseManager
+from .uvm import Uvm
 from .visualization import Visualization
 
 
@@ -138,12 +139,20 @@ class Component(Object):
     async def start(self) -> None:
         """
         Start the component and execute its phases.
+
+        In a testbench that also holds UVM components (one with an ``avl_uvm``
+        instance, see :class:`avl.Uvm`), each phase that UVM also has starts
+        and ends together with UVM's, and the test fails if UVM reported an
+        error.
         """
+        Uvm._detect_()
         while PhaseManager._current is not None:
-            fn_name = f"{PhaseManager._current.name.lower()}_phase"
-            await self._hierarchical_func_(fn_name)
-            await PhaseManager._current.wait_for_objections()
+            phase = PhaseManager._current
+            await Uvm._start_phase_(phase)
+            await self._hierarchical_func_(f"{phase.name.lower()}_phase")
+            await Uvm._end_phase_(phase)
             PhaseManager.next()
+        await Uvm._finish_()
 
     def raise_objection(self, phase: Phase|None = None, obj: Object|None = None) -> None:
         """

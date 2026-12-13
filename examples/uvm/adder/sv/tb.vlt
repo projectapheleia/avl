@@ -1,0 +1,7 @@
+// The AVL monitor reads the pins of the design through cocotb. With UVM in
+// the testbench not every signal can be made public (see ../sim.mk), so the
+// design is named here.
+
+`verilator_config
+
+public_flat_rw -module "example_hdl" -var "*"
