@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v1.4.0] - 2026-12-14
 
 ### Added
  - AVL and SystemVerilog UVM components can share one testbench, through the packaged `avl_uvm` module: instantiate it at the top level and `Component.start()` keeps the AVL phases in step with the UVM common phases and fails the cocotb test if UVM reported an error. The UVM common phases AVL lacks are added; `avl.Uvm.enable()` points AVL at an instance elsewhere in the hierarchy. `avl-get-verilog` prints the module's path. Tested with Verilator 5.048 and Accellera UVM 2020-3.1. See the [guide](doc/source/uvm/uvm.rst) for setup and limitations, and [examples/uvm](examples/uvm) for examples, which need `UVM_HOME`.

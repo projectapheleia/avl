@@ -66,7 +66,7 @@ PhaseManager.add_phase("RUN", None, top_down=False)
 PhaseManager.add_phase("REPORT", PhaseManager.get_phase("RUN"), top_down=False)
 
 # Add version
-__version__: str = "1.3.0"
+__version__: str = "1.4.0"
 
 __all__ = [
     "__version__",
