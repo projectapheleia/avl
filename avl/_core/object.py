@@ -858,6 +858,12 @@ class Object:
                         if z3.is_fp(val):
                             bv = model.eval(z3.fpToIEEEBV(val))
                             cast_values[v._idx_] = bv
+                        elif isinstance(val, z3.BitVecNumRef) and z3.is_fp(v._rand_):
+                            # A float variable shares its name with the bit vector
+                            # its value is tied to, which holds the same IEEE bit
+                            # pattern. Pass it on as bits, as above: read as an int
+                            # it would be cast as a number.
+                            cast_values[v._idx_] = val
                         elif isinstance(val, z3.IntNumRef| z3.BitVecNumRef):
                             cast_values[v._idx_] = val.as_long()
                         else:

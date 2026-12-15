@@ -1,5 +1,11 @@
 from ._core import (
+    BF16 as BF16,
+)
+from ._core import (
     Agent as Agent,
+)
+from ._core import (
+    BFloat16 as BFloat16,
 )
 from ._core import (
     Bool as Bool,
@@ -45,6 +51,42 @@ from ._core import (
 )
 from ._core import (
     Float as Float,
+)
+from ._core import (
+    Fp4E2M1FN as Fp4E2M1FN,
+)
+from ._core import (
+    Fp6E2M3FN as Fp6E2M3FN,
+)
+from ._core import (
+    Fp6E3M2FN as Fp6E3M2FN,
+)
+from ._core import (
+    Fp8E3M4 as Fp8E3M4,
+)
+from ._core import (
+    Fp8E4M3 as Fp8E4M3,
+)
+from ._core import (
+    Fp8E4M3B11FNUZ as Fp8E4M3B11FNUZ,
+)
+from ._core import (
+    Fp8E4M3FN as Fp8E4M3FN,
+)
+from ._core import (
+    Fp8E4M3FNUZ as Fp8E4M3FNUZ,
+)
+from ._core import (
+    Fp8E5M2 as Fp8E5M2,
+)
+from ._core import (
+    Fp8E5M2FNUZ as Fp8E5M2FNUZ,
+)
+from ._core import (
+    Fp8E5M3FNU as Fp8E5M3FNU,
+)
+from ._core import (
+    Fp8E8M0FNU as Fp8E8M0FNU,
 )
 from ._core import (
     Fp16 as Fp16,

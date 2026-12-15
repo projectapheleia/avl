@@ -11,7 +11,28 @@ from .enum import Enum
 from .env import Env
 from .factory import Factory
 from .fifo import Fifo
-from .float import Double, Float, Fp16, Fp32, Fp64, Half
+from .float import (
+    BF16,
+    BFloat16,
+    Double,
+    Float,
+    Fp4E2M1FN,
+    Fp6E2M3FN,
+    Fp6E3M2FN,
+    Fp8E3M4,
+    Fp8E4M3,
+    Fp8E4M3B11FNUZ,
+    Fp8E4M3FN,
+    Fp8E4M3FNUZ,
+    Fp8E5M2,
+    Fp8E5M2FNUZ,
+    Fp8E5M3FNU,
+    Fp8E8M0FNU,
+    Fp16,
+    Fp32,
+    Fp64,
+    Half,
+)
 from .int import Byte, Int, Int8, Int16, Int32, Int64
 from .list import List, Queue
 from .log import Log
@@ -92,6 +113,20 @@ __all__ = [
     "Float",
     "Fp64",
     "Double",
+    "BFloat16",
+    "BF16",
+    "Fp8E4M3FN",
+    "Fp8E5M2",
+    "Fp8E4M3",
+    "Fp8E3M4",
+    "Fp8E4M3FNUZ",
+    "Fp8E5M2FNUZ",
+    "Fp8E4M3B11FNUZ",
+    "Fp8E5M3FNU",
+    "Fp8E8M0FNU",
+    "Fp6E2M3FN",
+    "Fp6E3M2FN",
+    "Fp4E2M1FN",
     "Enum",
     "Coverbin",
     "Coverpoint",
