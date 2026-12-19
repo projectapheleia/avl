@@ -78,7 +78,7 @@ def measurements(n):
     # With a log file set, which is what makes the messages machine readable.
     # Flushing writes through pandas, so the flush level decides how often that
     # cost is paid; the default is used here.
-    for suffix in (".csv", ".json", ".txt"):
+    for suffix in (".csv", ".json", ".txt", ".toon"):
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as handle:
             path = handle.name
         avl.Log.set_logfile(path)
