@@ -42,6 +42,81 @@ chunk at a time under a single heading - a chunk sized to its own content could
 not line up with the one before it. Anything wider is wrapped onto more lines.
 """
 
+# TOON (Token-Oriented Object Notation) output.
+#
+# Every flush writes the chunk it is handed as one tabular array: a single
+# header naming the fields and the row count, then one line per record holding
+# just the values. Not repeating the field names on every row is where TOON
+# saves over JSON, and re-stating the header per flush is what keeps the log
+# streamable - a run that flushes more than once produces one such block per
+# flush, concatenated, the same way the plain text and markdown outputs repeat
+# their table.
+
+_TOON_INDENT_ = "  "
+"""One level of TOON indentation. The rows of a root-level array sit at one."""
+
+_TOON_NEEDS_QUOTE_ = re.compile(r'^$|^[\s#\[{]|\s$|[,"\n\r\t\\]')
+"""A string value that must be quoted rather than written bare: empty, an edge
+that whitespace would be trimmed from, a leading character that would start a
+comment or a structure, or an interior character that would split the row or
+break the line."""
+
+_TOON_NUMBERISH_ = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+"""A string value that a reader would hand back as a number unless it is quoted."""
+
+_TOON_KEYWORDS_ = frozenset({"true", "false", "null"})
+"""String values a reader would hand back as a bool or null unless quoted."""
+
+
+def _toon_scalar(value: object, *, numeric: bool) -> str:
+    """
+    Render one cell of a TOON tabular row.
+
+    :param value: The cell value taken from the DataFrame.
+    :type value: object
+    :param numeric: Whether the column holds numbers, in which case the value is
+        written bare and never quoted.
+    :type numeric: bool
+    :return: The text to place between the row's commas.
+    :rtype: str
+    """
+    if numeric:
+        return str(value)
+
+    s = "" if value is None else str(value)
+    if _TOON_NEEDS_QUOTE_.search(s) or s in _TOON_KEYWORDS_ or _TOON_NUMBERISH_.match(s):
+        s = s.replace("\\", "\\\\").replace('"', '\\"')
+        s = s.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+        return f'"{s}"'
+    return s
+
+
+def _to_toon(df: "pd.DataFrame") -> str:
+    """
+    Encode one flush's worth of records as a single TOON tabular array.
+
+    :param df: The records collected for this flush.
+    :type df: pandas.DataFrame
+    :return: A ``[count]{fields}:`` header followed by one indented,
+        comma-separated line per row, terminated with a newline.
+    :rtype: str
+    """
+    numeric = [
+        pd.api.types.is_numeric_dtype(dt) and not pd.api.types.is_bool_dtype(dt)
+        for dt in df.dtypes
+    ]
+    fields = ",".join(_toon_scalar(c, numeric=False) for c in df.columns)
+    lines = [f"[{len(df)}]{{{fields}}}:"]
+    for row in df.itertuples(index=False, name=None):
+        lines.append(
+            _TOON_INDENT_
+            + ",".join(
+                _toon_scalar(cell, numeric=n)
+                for cell, n in zip(row, numeric, strict=True)
+            )
+        )
+    return "\n".join(lines) + "\n"
+
 
 class _avl_callback_handler_(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
@@ -194,7 +269,7 @@ class Log:
         """
         Flushes the log data to the specified log file.
         The log data is written in the format specified by the file extension of the log file.
-        Supported formats include CSV, JSON, YAML, TXT, Markdown, and reStructuredText (RST).
+        Supported formats include CSV, JSON, YAML, TXT, Markdown, reStructuredText (RST), and TOON.
         The log data is converted to a pandas DataFrame before writing.
 
         Flushing drains the buffer, so flushing twice writes the records once.
@@ -261,6 +336,12 @@ class Log:
                     os.truncate(Log._logfile, os.path.getsize(Log._logfile) - (len(lines[0]) + 1))
                     with open(Log._logfile, "a") as f:
                         f.write("\n".join(lines[3:]) + "\n")
+            elif fileext == ".toon":
+                # An empty append would only add a bare "[0]{...}:" block; skip
+                # it, the way the csv and json branches write nothing.
+                if not d.empty or Log._first:
+                    with open(Log._logfile, mode) as f:
+                        f.write(_to_toon(d))
             else:
                 raise ValueError(f"Unsupported file extension {fileext}")
 
@@ -284,7 +365,7 @@ class Log:
         Sets the log file for the logger.
 
         File extension determines the format of the log file.
-        Supported formats include CSV, JSON, YAML, TXT, Markdown, and reStructuredText (RST).
+        Supported formats include CSV, JSON, YAML, TXT, Markdown, reStructuredText (RST), and TOON.
 
         :param logfile: Name of the log file.
         :type logfile: str
